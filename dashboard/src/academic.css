@@ -209,7 +209,7 @@ html,body,#root {height:auto;min-height:100%;overflow:visible}
 .teacher-stat-card {display:grid;grid-template-columns:44px 1fr;grid-template-rows:auto auto;align-items:center;column-gap:13px;min-height:90px;padding:16px;border:1px solid var(--border-default);border-radius:12px;background:var(--bg-surface);color:var(--text-primary);text-align:left;cursor:pointer;transition:border-color .15s,transform .15s,box-shadow .15s}
 .teacher-stat-card:hover {transform:translateY(-1px);border-color:var(--accent-border);box-shadow:var(--shadow-sm)}
 .teacher-stat-icon {display:grid;grid-row:1 / span 2;place-items:center;width:42px;height:42px;border-radius:50%;background:var(--accent-subtle);color:var(--accent-text)}
-.teacher-stat-number {font-size:1.55rem;font-weight:750;line-height:1.05;font-variant-numeric:tabular-nums}
+.teacher-stat-number {font-size:1.55rem;font-weight:700;line-height:1.05;font-variant-numeric:tabular-nums}
 .teacher-stat-label {font-size:.83rem;color:var(--text-secondary)}
 .teacher-overview-panels {display:grid;grid-template-columns:minmax(0,1.15fr) minmax(320px,.85fr);gap:16px;margin-bottom:18px}
 .teacher-panel {min-width:0;padding:18px;background:var(--bg-surface);border:1px solid var(--border-default);border-radius:12px}
@@ -259,7 +259,7 @@ html,body,#root {height:auto;min-height:100%;overflow:visible}
 .class-performance-metric>span:last-child {color:var(--text-secondary);font-size:.77rem}
 .class-mastery-metric>span:last-child {display:grid;gap:2px}
 .class-mastery-metric small {color:var(--text-secondary)}
-.mastery-ring {display:grid;place-items:center;flex:0 0 54px;height:54px;border-radius:50%;background:radial-gradient(closest-side,var(--bg-surface) calc(100% - 5px),transparent calc(100% - 4px)),conic-gradient(var(--accent) var(--mastery),var(--border-default) 0);font-size:.8rem;font-weight:750}
+.mastery-ring {display:grid;place-items:center;flex:0 0 54px;height:54px;border-radius:50%;background:radial-gradient(closest-side,var(--bg-surface) calc(100% - 5px),transparent calc(100% - 4px)),conic-gradient(var(--accent) var(--mastery),var(--border-default) 0);font-size:.8rem;font-weight:700}
 .class-tab-pane {padding:0 16px 16px;min-width:0;overflow-x:auto}
 .student-analytics-heading {display:flex;justify-content:space-between;align-items:center;gap:12px;margin:14px 0 12px}
 .student-analytics-heading h2 {display:flex;align-items:center;gap:8px;margin:0;font-size:.94rem;white-space:nowrap}
@@ -468,7 +468,7 @@ html,body,#root {height:auto;min-height:100%;overflow:visible}
 [data-portal="student"] .student-overview-container {gap:16px}
 [data-portal="student"] .student-welcome-banner {position:relative;overflow:hidden;min-height:132px;margin:0;padding:20px 24px;border:1px solid var(--border-default);border-left:4px solid var(--accent);border-radius:10px;background:linear-gradient(100deg,#edf7ef 0%,#f8faf6 64%,#e8f5eb 100%)}
 [data-theme="dark"] [data-portal="student"] .student-welcome-banner {background:linear-gradient(100deg,#182c2a,#1b3330)}
-[data-portal="student"] .welcome-content h2 {font-size:1.55rem;font-weight:750}
+[data-portal="student"] .welcome-content h2 {font-size:1.55rem;font-weight:700}
 [data-portal="student"] .welcome-content p {max-width:600px;font-size:.9rem}
 [data-portal="student"] .welcome-tag {color:var(--accent-text);font-weight:650}
 [data-portal="student"] .student-welcome-banner:after {position:absolute;right:4%;top:12%;width:180px;height:105px;border-radius:48% 52% 54% 46%;background:radial-gradient(ellipse at 68% 34%,rgba(16,137,101,.18),transparent 66%);content:"";pointer-events:none}
@@ -495,7 +495,7 @@ html,body,#root {height:auto;min-height:100%;overflow:visible}
 [data-portal="student"] .ask-ila-workspace {width:100%;max-width:1260px;margin:0 auto}
 [data-portal="student"] .subjects-header-banner {margin-bottom:16px}
 [data-portal="student"] .subjects-header-banner h2,
-[data-portal="student"] .practice-header-strip h2 {font-size:1.45rem;font-weight:750}
+[data-portal="student"] .practice-header-strip h2 {font-size:1.45rem;font-weight:700}
 [data-portal="student"] .subject-selector-strip {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;padding:0;background:transparent;border:0;overflow:visible}
 [data-portal="student"] .subject-chip-btn {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:96px;padding:12px;border:1px solid var(--border-default);border-radius:10px;background:var(--bg-surface);color:var(--text-primary);box-shadow:0 1px 3px rgba(27,49,43,.06)}
 [data-portal="student"] .subject-chip-btn.active {border-color:#9bd3b9;background:#edf7ef;color:var(--accent-text)}
@@ -520,7 +520,7 @@ html,body,#root {height:auto;min-height:100%;overflow:visible}
 [data-portal="student"] .ask-ila-workspace {height:auto;min-height:calc(100vh - 180px);max-width:1260px}
 [data-portal="student"] .ask-header-bar {padding:16px 18px;border-left:4px solid var(--accent);border-radius:0 9px 9px 0;background:linear-gradient(100deg,#eef7ef,#fbfcf9)}
 [data-theme="dark"] [data-portal="student"] .ask-header-bar {background:var(--bg-surface-subtle)}
-[data-portal="student"] .ask-header-bar h2 {font-size:1.5rem;font-weight:750}
+[data-portal="student"] .ask-header-bar h2 {font-size:1.5rem;font-weight:700}
 [data-portal="student"] .chat-messages-scroll-area {min-height:300px;border-radius:10px;box-shadow:none}
 [data-portal="student"] .quick-prompts-bar {flex-wrap:wrap}
 [data-portal="student"] .quick-prompt-chip {border-radius:999px}
@@ -664,7 +664,7 @@ html,body,#root {height:auto;min-height:100%;overflow:visible}
 }
 
 /* Student portal reference layouts */
-[data-portal="student"].academic-shell {grid-template-columns:225px minmax(0,1fr);font-family:Arial,Helvetica,sans-serif}
+[data-portal="student"].academic-shell {grid-template-columns:225px minmax(0,1fr);font-family:var(--font-sans)}
 [data-portal="student"] .academic-rail {padding:18px 14px;background:linear-gradient(180deg,#064548 0%,#064c4e 100%);box-shadow:none}
 [data-portal="student"] .school-brand {gap:11px;padding:0 10px 20px}
 [data-portal="student"] .school-mark {border-radius:5px}
@@ -680,13 +680,13 @@ html,body,#root {height:auto;min-height:100%;overflow:visible}
 [data-portal="student"] .student-header-search kbd {white-space:nowrap;padding:1px 5px;border-radius:5px;background:#f1f3f2;color:#64716b;font:inherit;font-size:.72rem}
 [data-portal="student"] .academic-mast .header-icon-btn {display:grid;place-items:center;width:34px;height:34px;border:0;border-radius:50%;background:transparent;color:#182c2d}
 [data-portal="student"] .learning-content {max-width:none;padding:17px 28px 48px;margin:0}
-[data-portal="student"] .learning-content :is(h1,h2,h3) {font-family:Arial,Helvetica,sans-serif;letter-spacing:-.025em}
+[data-portal="student"] .learning-content :is(h1,h2,h3) {font-family:var(--font-sans);letter-spacing:-.025em}
 [data-portal="student"] .academic-breadcrumbs {max-width:1260px;margin:0 auto 15px}
 [data-portal="student"] .student-overview-container {max-width:1260px;gap:16px}
 [data-portal="student"] .student-welcome-banner {min-height:127px;padding:18px 24px;border:0;border-left:5px solid #08795c;border-radius:0;background:linear-gradient(105deg,#fff 0%,#fff 65%,#f2faf4 100%)}
 [data-portal="student"] .welcome-content {position:relative;z-index:1}
 [data-portal="student"] .welcome-tag {display:flex;align-items:center;gap:8px;margin-bottom:8px;color:#334155;font-size:.83rem}
-[data-portal="student"] .welcome-content h2 {margin:0 0 4px;color:#111827;font-size:1.8rem;font-weight:750}
+[data-portal="student"] .welcome-content h2 {margin:0 0 4px;color:#111827;font-size:1.8rem;font-weight:700}
 [data-portal="student"] .welcome-content p {margin:0;color:#475569;font-size:.95rem}
 [data-portal="student"] .student-overview-illustration {position:absolute;right:0;bottom:0;width:min(39%,420px);height:145px}
 [data-portal="student"] .student-overview-stats {grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
@@ -696,7 +696,7 @@ html,body,#root {height:auto;min-height:100%;overflow:visible}
 [data-portal="student"] .student-overview-stat.published-stat .kpi-icon-wrap {background:#eee5ff;color:#7650d7}
 [data-portal="student"] .student-overview-stat .kpi-content {display:grid;gap:2px}
 [data-portal="student"] .student-overview-stat .kpi-label {color:#202b2a;font-weight:700}
-[data-portal="student"] .student-overview-stat .kpi-number {color:#111827;font-size:1.7rem;font-weight:750}
+[data-portal="student"] .student-overview-stat .kpi-number {color:#111827;font-size:1.7rem;font-weight:700}
 [data-portal="student"] .student-overview-stat .kpi-sub {color:#64748b;font-size:.9rem}
 [data-portal="student"] .student-continue-learning {min-height:126px;padding:16px 22px;border:1px solid #dcebe1;border-radius:12px;background:linear-gradient(110deg,#e9f6ec,#f4fbf5)}
 [data-portal="student"] .student-continue-learning .continue-learning-card {grid-template-columns:minmax(0,1fr) auto;gap:4px 16px}
@@ -708,7 +708,7 @@ html,body,#root {height:auto;min-height:100%;overflow:visible}
 [data-portal="student"] .student-continue-learning .btn {grid-column:2;grid-row:2/4;min-height:45px;padding:0 20px;border-radius:9px}
 [data-portal="student"] .student-classroom-material {margin-top:5px}
 [data-portal="student"] .student-section-heading {display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
-[data-portal="student"] .student-section-heading h2 {margin:0;font-size:1.35rem;font-weight:750}
+[data-portal="student"] .student-section-heading h2 {margin:0;font-size:1.35rem;font-weight:700}
 [data-portal="student"] .student-section-heading .btn-link {display:flex;align-items:center;gap:4px;color:#08795c;font-weight:700}
 [data-portal="student"] .student-today-lessons {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
 [data-portal="student"] .student-today-lesson {display:grid;grid-template-columns:40px minmax(0,1fr);gap:12px;min-height:154px;padding:14px 16px;border:1px solid #dfe5e1;border-radius:12px;background:#fff}
@@ -727,7 +727,7 @@ html,body,#root {height:auto;min-height:100%;overflow:visible}
 [data-portal="student"] .ask-ila-workspace,
 [data-portal="student"] .student-study-builder {max-width:1260px}
 [data-portal="student"] .subjects-header-banner {margin:0 0 18px;padding:0;background:transparent}
-[data-portal="student"] .subjects-header-banner h1 {margin:0 0 2px;font-size:1.85rem;font-weight:750}
+[data-portal="student"] .subjects-header-banner h1 {margin:0 0 2px;font-size:1.85rem;font-weight:700}
 [data-portal="student"] .subjects-header-banner p {margin:0;color:#475569;font-size:.92rem}
 [data-portal="student"] .subject-selector-strip {grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
 [data-portal="student"] .subject-chip-btn {gap:4px;min-height:112px;border-radius:12px;box-shadow:0 2px 3px rgba(28,48,38,.04)}
@@ -764,11 +764,11 @@ html,body,#root {height:auto;min-height:100%;overflow:visible}
 [data-portal="student"] .student-lecture-completed {display:flex;align-items:center;gap:4px;color:#08795c;font-size:.78rem}
 [data-portal="student"] .student-study-material-list {padding:6px 18px 18px}
 [data-portal="student"] .practice-header-strip {align-items:center;margin-bottom:20px}
-[data-portal="student"] .practice-header-strip h2 {margin:0 0 2px;font-size:1.85rem;font-weight:750}
+[data-portal="student"] .practice-header-strip h2 {margin:0 0 2px;font-size:1.85rem;font-weight:700}
 [data-portal="student"] .practice-header-strip p {margin:0;color:#475569}
 [data-portal="student"] .practice-quick-stats {display:flex;gap:14px}
 [data-portal="student"] .practice-quick-stats .stat-item {display:grid;min-width:120px;padding:10px 16px}
-[data-portal="student"] .practice-quick-stats .stat-num {font-size:1.55rem;font-weight:750;color:#07564d}
+[data-portal="student"] .practice-quick-stats .stat-num {font-size:1.55rem;font-weight:700;color:#07564d}
 [data-portal="student"] .practice-tabs-bar {display:flex;gap:4px;width:max-content;max-width:100%;margin-bottom:20px;padding:4px;border:1px solid #e1e6e3;border-radius:11px;background:#fff}
 [data-portal="student"] .practice-tabs-bar .tab-btn {min-height:39px;padding:8px 16px;border:0;border-radius:8px;background:transparent;color:#46545a;font-family:inherit;font-size:.85rem;font-weight:600;line-height:1.2;white-space:nowrap}
 [data-portal="student"] .practice-tabs-bar .tab-btn.active {background:#e4f3e9;color:#14684f}
@@ -784,7 +784,7 @@ html,body,#root {height:auto;min-height:100%;overflow:visible}
 [data-portal="student"] .ask-ila-workspace {display:flex;flex-direction:column;gap:0;min-height:0}
 [data-portal="student"] .ask-page-header {position:relative;min-height:138px;margin-bottom:14px;padding:4px 0 4px 20px;border-left:6px solid #07835d}
 [data-portal="student"] .ask-page-heading {position:relative;z-index:1;max-width:690px}
-[data-portal="student"] .ask-page-heading h2 {margin:0 0 3px;font-size:1.8rem;font-weight:750}
+[data-portal="student"] .ask-page-heading h2 {margin:0 0 3px;font-size:1.8rem;font-weight:700}
 [data-portal="student"] .ask-page-heading p {margin:0;color:#334155;font-size:.98rem;line-height:1.45}
 [data-portal="student"] .ask-ila-illustration {position:absolute;right:-5px;bottom:0;width:38%;height:145px}
 [data-portal="student"] .ask-context-selectors {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;width:min(760px,68%);margin:0 0 16px 4px}
@@ -802,7 +802,7 @@ html,body,#root {height:auto;min-height:100%;overflow:visible}
 [data-portal="student"] .ask-input-form {display:flex;gap:14px}
 [data-portal="student"] .ask-input-form .chat-input {height:50px;padding:0 14px;border:2px solid #147758;border-radius:10px;font-size:.95rem}
 [data-portal="student"] .ask-input-form .btn-send {display:flex;align-items:center;gap:8px;min-width:155px;justify-content:center;border-radius:9px;font-weight:700}
-[data-portal="student"] .student-page-heading h1 {font-family:Arial,Helvetica,sans-serif;font-size:1.85rem;font-weight:750}
+[data-portal="student"] .student-page-heading h1 {font-family:var(--font-sans);font-size:1.85rem;font-weight:700}
 [data-portal="student"] .student-page-heading p {max-width:720px}
 [data-portal="student"] .builder-page-heading {min-height:150px;margin-bottom:8px}
 [data-portal="student"] .builder-page-heading h1 {font-size:1.9rem}
@@ -1189,7 +1189,7 @@ html,body,#root {height:auto;min-height:100%;overflow:visible}
 .mini-calendar {position:relative;z-index:1;width:min(100%,292px);padding:11px 12px;border:1px solid var(--border-default);border-radius:11px;background:var(--bg-surface);box-shadow:0 6px 18px rgba(22,52,42,.08);color:var(--text-primary)}
 .mini-calendar-loading {display:grid;place-items:center;min-height:190px;width:min(100%,292px);color:var(--text-secondary);font-size:.8rem}
 .mini-calendar-heading {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px}
-.mini-calendar-heading h3 {display:flex;align-items:center;gap:6px;margin:0;font-size:.86rem;font-weight:750}
+.mini-calendar-heading h3 {display:flex;align-items:center;gap:6px;margin:0;font-size:.86rem;font-weight:700}
 .mini-calendar-heading h3 svg {color:var(--accent-text)}
 .mini-calendar-heading>div:first-child>span {display:block;margin-top:1px;color:var(--text-secondary);font-size:.72rem}
 .mini-calendar-month-nav {display:flex;gap:3px}
@@ -1201,7 +1201,7 @@ html,body,#root {height:auto;min-height:100%;overflow:visible}
 .mini-calendar-day {position:relative;display:grid;place-items:center;width:100%;height:27px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--text-primary);font:500 .7rem/1 system-ui,sans-serif;cursor:pointer}
 .mini-calendar-day:hover {background:var(--accent-subtle);color:var(--accent-text)}
 .mini-calendar-day.is-today {outline:1px solid var(--accent);outline-offset:-1px}
-.mini-calendar-day.is-selected {background:var(--accent);color:#fff;font-weight:750}
+.mini-calendar-day.is-selected {background:var(--accent);color:#fff;font-weight:700}
 .mini-calendar-event-dot {position:absolute;bottom:2px;width:3px;height:3px;border-radius:50%;background:var(--accent)}
 .mini-calendar-day.is-selected .mini-calendar-event-dot {background:#fff}
 .mini-calendar-footer {display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:7px;padding-top:7px;border-top:1px solid var(--border-default)}

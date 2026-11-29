@@ -315,6 +315,7 @@ class KnowledgeBase:
         min_score: float = 0.0,
         content_only: bool = False,
         chapter: int | None = None,
+        strict_chapter: bool = False,
     ) -> list[RetrievedPassage]:
         self._ensure_index()
         assert self._bm25 is not None
@@ -335,8 +336,11 @@ class KnowledgeBase:
         for index, passage in enumerate(self.passages):
             if content_only and not passage.is_content:
                 continue
+            if strict_chapter and chapter is not None and passage.chapter_number != chapter:
+                continue
             lexical_norm = lexical[index] / max_lexical
-            coverage = len(set(terms) & content_terms(passage.text)) / max(1, len(set(terms)))
+            shared_count = len(set(terms) & content_terms(passage.text))
+            coverage = shared_count / max(1, len(set(terms)))
             # Hashed vectors can collide; without a shared word the match is noise.
             if lexical[index] == 0.0 and coverage == 0.0:
                 continue
@@ -349,6 +353,9 @@ class KnowledgeBase:
                 f" {clean_markdown(passage.text).lower()} "
             ):
                 score += 0.12
+            if chapter is None and len(set(terms)) >= 3 and shared_count <= 1:
+                # Avoid false positives when a single generic word ("world", "first") matches.
+                score *= 0.15
             if passage.source == "syllabus":
                 score *= 0.72
             if passage.source == "notes":
@@ -429,55 +436,71 @@ def _notes_passages(course: Course, notes_dir: Path) -> list[Passage]:
     return passages
 
 
-_TEXTBOOK_CACHE: list[Passage] | None = None
+_TEXTBOOK_CACHE: dict[tuple[int, str], list[Passage]] = {}
 
 
 def _textbook_passages(course: Course) -> list[Passage]:
-    """Load and chunk passages directly from all 14 Class 10 NCERT Math textbook PDFs."""
-    global _TEXTBOOK_CACHE
-    if course.class_level != 10 or course.subject != "maths":
-        return []
-    if _TEXTBOOK_CACHE is not None:
-        return _TEXTBOOK_CACHE
+    """Load and chunk passages from extracted NCERT Class 8-10 Science & Maths PDFs."""
+    cache_key = (course.class_level, course.subject)
+    if cache_key in _TEXTBOOK_CACHE:
+        return _TEXTBOOK_CACHE[cache_key]
 
-    json_path = (
-        Path(__file__).resolve().parents[2]
-        / "ncert_books"
-        / "extracted_math_textbooks.json"
-    )
-    if not json_path.is_file():
-        return []
+    ncert_dir = Path(__file__).resolve().parents[2] / "ncert_books"
+    all_json = ncert_dir / "extracted_all_textbooks.json"
+    data: dict[str, Any] | None = None
 
-    try:
-        data = json.loads(json_path.read_text(encoding="utf-8"))
-    except Exception as exc:
-        logging.getLogger(__name__).warning("Could not read extracted math textbooks: %s", exc)
+    if all_json.is_file():
+        try:
+            all_data = json.loads(all_json.read_text(encoding="utf-8"))
+            course_key = f"{course.class_level}:{course.subject}"
+            if isinstance(all_data.get(course_key), dict):
+                data = all_data[course_key]
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Could not read extracted_all_textbooks.json: %s", exc)
+
+    if data is None and course.class_level == 10 and course.subject == "maths":
+        math_json = ncert_dir / "extracted_math_textbooks.json"
+        if math_json.is_file():
+            try:
+                data = json.loads(math_json.read_text(encoding="utf-8"))
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Could not read extracted math textbooks: %s", exc)
+
+    if not data:
+        _TEXTBOOK_CACHE[cache_key] = []
         return []
 
     passages: list[Passage] = []
     for ch_str, info in data.items():
         ch_num = int(ch_str)
-        chapter = course.chapter(ch_num)
-        ch_title = chapter.title if chapter else info.get("title", f"Chapter {ch_num}")
-        keywords = chapter.keywords if chapter else tuple(info.get("keywords", ()))
         for p in info.get("pages", []):
-            page_num = p.get("page_number", 1)
+            page_num = p.get("page") or p.get("page_number") or 1
             raw = p.get("text", "")
             if not raw.strip():
                 continue
+            target_ch_num = ch_num
+            if course.class_level == 9:
+                # 2026 Class 9 PDFs use NCF ordering; assign each page to its best matching curriculum chapter.
+                matches = match_chapters(raw, course, limit=1, min_score=2.5)
+                if not matches:
+                    continue
+                target_ch_num = matches[0].chapter.number
+            chapter = course.chapter(target_ch_num)
+            ch_title = chapter.title if chapter else info.get("title", f"Chapter {target_ch_num}")
+            keywords = chapter.keywords if chapter else tuple(info.get("keywords", ()))
             for chunk_idx, chunk in enumerate(chunk_text(raw, max_chars=750, overlap_chars=120)):
                 passages.append(
                     Passage(
-                        id=f"textbook-{ch_num}-p{page_num}-{chunk_idx}",
+                        id=f"textbook-{course.class_level}-{course.subject}-{target_ch_num}-p{page_num}-{chunk_idx}",
                         text=chunk,
                         source="textbook",
-                        title=f"NCERT Class 10 Mathematics · Chapter {ch_num}: {ch_title} (Page {page_num})",
-                        chapter_number=ch_num,
+                        title=f"NCERT {course.label} · Chapter {target_ch_num}: {ch_title} (Page {page_num})",
+                        chapter_number=target_ch_num,
                         chapter_title=ch_title,
                         keywords=keywords,
                     )
                 )
-    _TEXTBOOK_CACHE = passages
+    _TEXTBOOK_CACHE[cache_key] = passages
     return passages
 
 
@@ -625,12 +648,25 @@ class AnswerEngine:
                 latency_s=time.perf_counter() - started,
             )
 
+        search_query = question
+        if chapter is not None and self.knowledge.course is not None:
+            ch_obj = self.knowledge.course.chapter(chapter)
+            if ch_obj is not None:
+                generic_terms = {
+                    "simpl", "term", "concept", "main", "overview", "summar", "point",
+                    "formula", "defin", "key", "important", "basic", "idea",
+                }
+                q_terms = content_terms(question)
+                if not q_terms or q_terms <= generic_terms or "this chapter" in question.lower():
+                    search_query = f"{question} {ch_obj.title} {' '.join(ch_obj.keywords[:10])}"
+
         retrieved = self.knowledge.search(
-            question,
+            search_query,
             top_k=self.top_k,
             min_score=self.min_score,
             content_only=True,
             chapter=chapter,
+            strict_chapter=chapter is not None,
         )
         if not retrieved and self.min_score <= 0.3:
             # Fallback for new questions/problems: match syllabus chapter from question terms
@@ -638,20 +674,22 @@ class AnswerEngine:
                 matched = match_chapters(question, self.knowledge.course, limit=1, min_score=1.0)
                 if matched:
                     retrieved = self.knowledge.search(
-                        question,
+                        search_query,
                         top_k=self.top_k,
                         min_score=max(0.06, self.min_score * 0.5),
                         content_only=True,
                         chapter=matched[0].chapter.number,
+                        strict_chapter=True,
                     )
-            # If still not retrieved, try a relaxed query
-            if not retrieved:
+            # If still not retrieved for a pinned chapter, search softly inside that chapter only.
+            if not retrieved and chapter is not None:
                 retrieved = self.knowledge.search(
-                    question,
+                    search_query,
                     top_k=self.top_k,
                     min_score=0.08,
                     content_only=True,
                     chapter=chapter,
+                    strict_chapter=True,
                 )
 
         if not retrieved and self.min_score <= 0.3 and use_llm and self.llm is not None:
@@ -714,17 +752,34 @@ class AnswerEngine:
             min_score=0.06,
             content_only=False,
             chapter=chapter,
+            strict_chapter=chapter is not None,
         )
         if not syllabus_hits and chapter is not None:
-            # If the user asked a general subject concept while a chapter was selected,
-            # allow matching another syllabus chapter in the same subject.
-            syllabus_hits = self.knowledge.search(
-                question,
-                top_k=3,
-                min_score=0.10,
-                content_only=False,
-                chapter=None,
-            )
+            # Synthesize syllabus hit for the explicitly chosen chapter instead of crossing chapters.
+            ch_obj = course.chapter(chapter) if course is not None else None
+            if ch_obj is not None:
+                syllabus_hits = [
+                    RetrievedPassage(
+                        passage=Passage(
+                            id=f"syllabus-{ch_obj.number}",
+                            text=f"Chapter {ch_obj.number}: {ch_obj.title}. NCERT key terms: {', '.join(ch_obj.keywords[:12])}.",
+                            source="syllabus",
+                            title=f"Chapter {ch_obj.number}: {ch_obj.title}",
+                            chapter_number=ch_obj.number,
+                            chapter_title=ch_obj.title,
+                            keywords=ch_obj.keywords,
+                        ),
+                        score=0.75,
+                    )
+                ]
+            else:
+                syllabus_hits = self.knowledge.search(
+                    question,
+                    top_k=3,
+                    min_score=0.10,
+                    content_only=False,
+                    chapter=None,
+                )
 
         if _is_off_topic_query(question, course, syllabus_hits):
             return None

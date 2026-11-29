@@ -48,6 +48,7 @@ export function AppRouter() {
   const [studentSection, setStudentSection] = useState<StudentNavSection>("overview");
   const [activeLessonId, setActiveLessonId] = useState<string | null>(null);
   const [quizLesson, setQuizLesson] = useState<LessonDetail | null>(null);
+  const [practiceTopic, setPracticeTopic] = useState<string | null>(null);
   const [askContextLesson, setAskContextLesson] = useState<LessonDetail | null>(null);
 
   // Teacher specific navigation states
@@ -271,6 +272,7 @@ export function AppRouter() {
           onNavigate={(sec) => {
             setActiveLessonId(null);
             setQuizLesson(null);
+            setPracticeTopic(null);
             setStudentSection(sec);
             navigateTo(`/student/${sec}`);
           }}
@@ -310,6 +312,8 @@ export function AppRouter() {
                 navigateTo("/student/transcribe");
               }}
               onNavigatePractice={() => {
+                setQuizLesson(null);
+                setPracticeTopic(null);
                 setStudentSection("practice");
                 navigateTo("/student/practice");
               }}
@@ -373,12 +377,14 @@ export function AppRouter() {
           )}
 
           {studentSection === "practice" && (
-            <PracticeQuizzesView lesson={quizLesson} user={user} />
+            <PracticeQuizzesView lesson={quizLesson} user={user} initialTopic={practiceTopic} />
           )}
 
           {studentSection === "progress" && (
             <StudentProgressView
-              onPracticeTopic={() => {
+              onPracticeTopic={(topic) => {
+                setQuizLesson(null);
+                setPracticeTopic(topic || null);
                 setStudentSection("practice");
                 navigateTo("/student/practice");
               }}

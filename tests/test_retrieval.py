@@ -158,6 +158,9 @@ def test_llm_answer_solves_new_question_with_textbook_techniques() -> None:
     assert retrieved, "Should retrieve relevant NCERT chapter passages"
     answer = _llm_answer(MockLLM(), "Solve 2x^2 - 7x + 3 = 0 using quadratic formula", retrieved)
     assert answer is not None
+    assert "quadratic formula" in answer
+    assert "Step-by-Step Solution" in answer
+    assert "x = 3" in answer
 
 
 def test_broad_subject_qa_answers_in_scope_without_verbatim_textbook() -> None:
@@ -177,7 +180,8 @@ def test_broad_subject_qa_answers_in_scope_without_verbatim_textbook() -> None:
                 "proportional to current at a constant potential difference."
             )
 
-    eng = engine("class10-science-light", llm=MockBroadLLM())
+    kb = KnowledgeBase.from_lines([], 10, "science", include_notes=False)
+    eng = AnswerEngine(kb, llm=MockBroadLLM())
     ans = eng.ask("what is resistance with respect to current", use_llm=True)
     assert ans.answerable is True
     assert ans.engine == "llm+syllabus"
@@ -188,7 +192,13 @@ def test_broad_subject_qa_answers_in_scope_without_verbatim_textbook() -> None:
     refused = eng.ask("Who won the 2011 cricket World Cup?", use_llm=True)
     assert refused.answerable is False
     assert refused.citations == ()
-    assert "quadratic formula" in answer
-    assert "Step-by-Step Solution" in answer
-    assert "x = 3" in answer
+
+
+def test_explicit_chapter_never_drifts_to_other_chapter() -> None:
+    kb = KnowledgeBase.from_lines([], 10, "science")
+    eng = AnswerEngine(kb)
+    ans = eng.ask("Explain the main concept in this chapter in simple terms.", use_llm=False, chapter=8)
+    assert ans.answerable is True
+    assert ans.citations
+    assert all(c["chapter_number"] == 8 for c in ans.citations)
 

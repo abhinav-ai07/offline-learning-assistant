@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { getClassSubjects, answerQuiz, getStudentPractice, startQuiz } from "../../../api";
 import { messageOf } from "../../../format";
 import type { AuthUser, LessonDetail, PracticeWorkspaceData, QuizQuestion, QuizStartResponse } from "../../../types";
+import { MathMarkdown } from "../../../shared/components/MathMarkdown";
 import {
   AwardIcon,
   CheckCircleIcon,
@@ -17,11 +18,12 @@ import {
 interface PracticeQuizzesViewProps {
   user: AuthUser;
   lesson?: LessonDetail|null;
+  initialTopic?: string | null;
 }
 
 type PracticeTab = "quizzes" | "history" | "review" | "revision";
 
-export function PracticeQuizzesView({ user,lesson }: PracticeQuizzesViewProps) {
+export function PracticeQuizzesView({ user, lesson, initialTopic }: PracticeQuizzesViewProps) {
   const [subjects,setSubjects] = useState<{code:string;name:string}[]>([]);
   useEffect(()=>{getClassSubjects(user.class_level).then(setSubjects).catch(e=>setError(messageOf(e)));},[user.class_level]);
   const [activeTab, setActiveTab] = useState<PracticeTab>("quizzes");
@@ -43,9 +45,22 @@ export function PracticeQuizzesView({ user,lesson }: PracticeQuizzesViewProps) {
   // Custom launcher state
   const [launchSubject, setLaunchSubject] = useState(lesson?.subject || "science");
   const [chapter,setChapter] = useState<number>();
-  const [launchTopic, setLaunchTopic] = useState("");
+  const [launchTopic, setLaunchTopic] = useState(initialTopic || "");
   const [launchDifficulty, setLaunchDifficulty] = useState<number>(1);
   const [launchLength, setLaunchLength] = useState<number>(5);
+
+  useEffect(() => {
+    if (initialTopic) {
+      setLaunchTopic(initialTopic);
+      setActiveTab("quizzes");
+    }
+  }, [initialTopic]);
+
+  useEffect(() => {
+    if (lesson?.subject) {
+      setLaunchSubject(lesson.subject);
+    }
+  }, [lesson?.subject]);
 
   const fetchPracticeData = () => {
     setLoading(true);
@@ -66,18 +81,20 @@ export function PracticeQuizzesView({ user,lesson }: PracticeQuizzesViewProps) {
     fetchPracticeData();
   }, []);
 
-  const handleStartQuiz = async (topic?: string, diff?: number) => {
+  const handleStartQuiz = async (topicOverride?: string, diffOverride?: number) => {
     setError(null);
     setLoading(true);
     try {
+      const fromRevisionCard = Boolean(topicOverride);
+      const effectiveTopic = topicOverride || launchTopic || undefined;
       const resp = await startQuiz({
-        lessonId:lesson?.id,
-        chapterNumber:chapter || undefined,
+        lessonId: fromRevisionCard ? undefined : lesson?.id,
+        chapterNumber: fromRevisionCard ? undefined : chapter || undefined,
         studentId: user.student_identifier || user.id,
         classLevel: user.class_level,
         subject: launchSubject,
-        topic: topic || launchTopic || undefined,
-        difficulty: diff || launchDifficulty,
+        topic: effectiveTopic,
+        difficulty: diffOverride || launchDifficulty,
         length: launchLength,
       });
 
@@ -167,13 +184,21 @@ export function PracticeQuizzesView({ user,lesson }: PracticeQuizzesViewProps) {
         </div>
 
         <div className="quiz-card-body">
+          {error && (
+            <div className="form-error-alert" role="alert" style={{ marginBottom: 14 }}>
+              <WarningIcon width={16} height={16} />
+              <span>{error}</span>
+            </div>
+          )}
           <div className="question-topic-pill">
             <span>{currentQ.topic}</span>
             <span>·</span>
             <span>Difficulty {currentQ.difficulty}/3</span>
           </div>
 
-          <h3 className="question-prompt-text">{currentQ.prompt}</h3>
+          <div className="question-prompt-text">
+            <MathMarkdown className="quiz-markdown">{currentQ.prompt}</MathMarkdown>
+          </div>
 
           <div className="options-list">
             {currentQ.options && currentQ.options.length > 0 ? (
@@ -221,11 +246,14 @@ export function PracticeQuizzesView({ user,lesson }: PracticeQuizzesViewProps) {
                   </>
                 )}
               </div>
-              <p className="feedback-explanation">
-                <strong>Expected:</strong> {feedback.expected}
-              </p>
+              <div className="feedback-explanation">
+                <strong>Expected:</strong>{" "}
+                <MathMarkdown className="quiz-markdown">{feedback.expected}</MathMarkdown>
+              </div>
               {feedback.explanation && (
-                <p className="feedback-details">{feedback.explanation}</p>
+                <div className="feedback-details">
+                  <MathMarkdown className="quiz-markdown">{feedback.explanation}</MathMarkdown>
+                </div>
               )}
             </div>
           )}
@@ -320,6 +348,13 @@ export function PracticeQuizzesView({ user,lesson }: PracticeQuizzesViewProps) {
         </button>
       </div>
 
+      {error && (
+        <div className="form-error-alert" role="alert" style={{ marginBottom: 16 }}>
+          <WarningIcon width={16} height={16} />
+          <span>{error}</span>
+        </div>
+      )}
+
       {/* TAB 1: ADAPTIVE QUIZZES */}
       {activeTab === "quizzes" && (
         <div className="practice-tab-content">
@@ -394,7 +429,7 @@ export function PracticeQuizzesView({ user,lesson }: PracticeQuizzesViewProps) {
               style={{ marginTop: 16 }}
             >
               <AwardIcon width={16} height={16} />
-              Launch Adaptive Practice
+              {loading ? "Preparing Quiz..." : "Launch Adaptive Practice"}
             </button>
           </div>
         </div>
@@ -473,7 +508,9 @@ export function PracticeQuizzesView({ user,lesson }: PracticeQuizzesViewProps) {
                       <span>·</span>
                       <span>{new Date(att.created_at).toLocaleDateString()}</span>
                     </div>
-                    <h4 className="item-prompt">{att.prompt}</h4>
+                    <div className="item-prompt">
+                      <MathMarkdown className="quiz-markdown">{att.prompt}</MathMarkdown>
+                    </div>
                     <div className="item-answer-comparison">
                       <div className="student-response">
                         <span className="comparison-label">Your Response:</span>

@@ -1554,6 +1554,81 @@ def get_ncert_note(unit: int) -> dict[str, Any]:
     }
 
 
+_NOTES_IMAGE_NAME = re.compile(r"^[a-f0-9]{32}\.(png|jpg|jpeg|webp|gif)$")
+_IMAGE_MIME_BY_EXT = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+
+
+def _notes_images_dir() -> Path:
+    path = _store().path.parent / "notes_images"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _detect_image_extension(data: bytes) -> str | None:
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return ".png"
+    if data[:3] == b"\xff\xd8\xff":
+        return ".jpg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return ".gif"
+    return None
+
+
+@app.post("/api/notes/images")
+async def upload_notes_image(
+    file: Annotated[UploadFile, File()],
+    alt: Annotated[str, Form()] = "",
+    current_user: Annotated[dict[str, Any] | None, Depends(get_current_user)] = None,
+) -> dict[str, str]:
+    """Store an image uploaded from the notes Markdown editor and return its Markdown tag."""
+    data = await file.read(10_500_001)
+    if not data:
+        raise HTTPException(400, detail="The uploaded image file is empty")
+    if len(data) > 10_500_000:
+        raise HTTPException(413, detail="Notes image exceeds the 10 MB size limit")
+    ext = _detect_image_extension(data)
+    if ext is None:
+        raise HTTPException(422, detail="Unsupported image format. Upload a PNG, JPEG, WebP, or GIF image.")
+
+    filename = f"{uuid4().hex}{ext}"
+    target = _notes_images_dir() / filename
+    target.write_bytes(data)
+
+    raw_alt = (alt or (Path(file.filename or "Diagram").stem)).strip()
+    clean_alt = re.sub(r"[\[\]\r\n]+", " ", raw_alt).strip() or "Diagram"
+    url = f"/api/notes/images/{filename}"
+    return {
+        "url": url,
+        "filename": filename,
+        "alt": clean_alt,
+        "markdown": f"![{clean_alt}]({url})",
+    }
+
+
+@app.get("/api/notes/images/{filename}")
+async def get_notes_image(filename: str) -> FileResponse:
+    """Serve stored images embedded inside teacher/student lesson Markdown notes."""
+    if not _NOTES_IMAGE_NAME.fullmatch(filename):
+        raise HTTPException(404, detail="Notes image not found")
+    path = _notes_images_dir() / filename
+    if not path.is_file():
+        raise HTTPException(404, detail="Notes image not found")
+    media_type = _IMAGE_MIME_BY_EXT.get(path.suffix.lower(), "application/octet-stream")
+    return FileResponse(
+        path,
+        media_type=media_type,
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+
 @app.post("/api/notes")
 async def create_notes(
     request: NotesRequest,
@@ -2284,15 +2359,31 @@ def start_quiz(
         ).strip()
         if combined_ch:
             request.text = combined_ch
-        elif lvl == 10 and subj_norm == "maths":
+        elif lvl in (8, 9, 10) and subj_norm in ("maths", "science"):
             course = get_course(lvl, subj_norm)
-            ch = course.chapter(request.chapter_number)
+            ch = course.chapter(request.chapter_number) if course else None
             if ch is None:
-                raise HTTPException(404, "Chapter not found in Class 10 Mathematics")
+                raise HTTPException(404, f"Chapter not found in Class {lvl} {subj_norm.title()}")
             if not request.topic:
                 request.topic = ch.title
         else:
-            raise HTTPException(404, "No published lectures for this chapter")
+            from ila.demo import DEMOS
+
+            demo_match = next(
+                (d for d in DEMOS if d.subject == subj_norm and d.chapter_number == request.chapter_number and d.class_level == lvl),
+                None,
+            ) or next(
+                (d for d in DEMOS if d.subject == subj_norm and d.chapter_number == request.chapter_number),
+                None,
+            )
+            if demo_match is not None:
+                request.lines = [
+                    NoteLine(text=line.text, start=line.start, end=line.end)
+                    for line in demo_match.lines
+                ]
+                request.class_level = demo_match.class_level
+            else:
+                raise HTTPException(404, "No published lectures for this chapter")
     level, name = _selection(request.class_level, request.subject)
     knowledge, meta = _knowledge_base(
         lines=request.lines,
@@ -2302,6 +2393,39 @@ def start_quiz(
         subject=name,
     )
     pool = build_question_bank(knowledge)
+    if request.topic and not any(
+        question.topic and request.topic.strip().lower() in question.topic.lower()
+        for question in pool
+    ) and not request.text and not request.lines and not request.session_id and not request.lesson_id:
+        from ila.demo import DEMOS
+        from ila.quiz import _matches_topic
+
+        if not any(_matches_topic(q, request.topic, knowledge.course) for q in pool):
+            q_topic = request.topic.strip().lower()
+            demo_match = next(
+                (
+                    d
+                    for d in DEMOS
+                    if q_topic in d.title.lower() or q_topic in d.chapter.lower()
+                ),
+                None,
+            )
+            if demo_match is not None:
+                demo_lines = [
+                    NoteLine(text=line.text, start=line.start, end=line.end)
+                    for line in demo_match.lines
+                ]
+                knowledge, meta = _knowledge_base(
+                    lines=demo_lines,
+                    text=None,
+                    session_id=None,
+                    class_level=demo_match.class_level,
+                    subject=demo_match.subject,
+                    title=demo_match.title,
+                )
+                level = demo_match.class_level
+                name = demo_match.subject
+                pool = build_question_bank(knowledge)
     if not pool:
         raise HTTPException(
             status_code=400,

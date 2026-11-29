@@ -216,18 +216,30 @@ export function LessonLibrary({ user, onOpenLesson, onEditInStudio }: LessonLibr
               </tr>
             </thead>
             <tbody>
-              {lessons.map((lesson) => (
+              {lessons.map((lesson) => {
+                const teacherName = lesson.teacher_name || "Faculty";
+                return (
                 <tr key={lesson.id} className="library-row">
                   <td className="lesson-name-col">
-                    <span className="lesson-main-name">{lesson.title}</span>
-                    <span className="lesson-sub-meta">Faculty: {lesson.teacher_name || "Faculty"}</span>
+                    <div className="lesson-title-stack">
+                      <div className="lesson-title-heading">{lesson.title}</div>
+                      <div className="lesson-teacher-box" title={`Assigned faculty: ${teacherName}`}>
+                        <span className="teacher-box-avatar" aria-hidden="true">
+                          {teacherName.charAt(0).toUpperCase()}
+                        </span>
+                        <span className="teacher-box-label">Faculty</span>
+                        <span className="teacher-box-name">{teacherName}</span>
+                      </div>
+                    </div>
                   </td>
                   <td>
-                    <span className="location-pill">Class {lesson.class_level}{lesson.section}</span>
-                    <span className="subject-pill">{lesson.subject.toUpperCase()}</span>
+                    <div className="location-badges-row">
+                      <span className="location-pill">Class {lesson.class_level}{lesson.section}</span>
+                      <span className="library-subject-tag">{lesson.subject.toUpperCase()}</span>
+                    </div>
                     <div className="chapter-meta-text">Ch {lesson.chapter_number}: {lesson.chapter_title}</div>
                   </td>
-                  <td>{lesson.teaching_date}</td>
+                  <td className="library-date-cell">{lesson.teaching_date}</td>
                   <td>
                     <div className="material-badges-row">
                       {lesson.has_transcript && <span className="badge-micro badge-transcript">Transcript</span>}
@@ -270,7 +282,8 @@ export function LessonLibrary({ user, onOpenLesson, onEditInStudio }: LessonLibr
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         )}

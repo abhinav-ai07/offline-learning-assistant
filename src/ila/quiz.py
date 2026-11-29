@@ -14,10 +14,12 @@ view are built on that estimate.
 from __future__ import annotations
 
 import hashlib
+import json
 import random
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 from ila.curriculum import Course, match_chapters
@@ -225,7 +227,11 @@ def _definition_records(
                 or body.lower().startswith("so ")
             ):
                 continue
-            if body.lower().startswith(("called ", "known as ")):
+            if body.lower().startswith((
+                "called ", "known as ", "of ", "in ", "on ", "to ", "for ",
+                "with ", "by ", "from ", "at ", "as ", "always ", "never ",
+                "usually ", "used ", "made ", "not ", "very ", "more ", "less ",
+            )):
                 continue
             key = (term.lower(), body.lower())
             if key in seen:
@@ -285,9 +291,18 @@ def _choose_distractors(
                 continue
             seen.add(key)
             pool_candidates.append(value)
-        rng.shuffle(pool_candidates)
+        # Prefer shape- & length-matched distractors instead of obvious length outliers.
+        correct_wc = len(correct.split())
+        pool_candidates.sort(
+            key=lambda v: (
+                abs(len(v.split()) - correct_wc),
+                abs(len(v) - len(correct)),
+            )
+        )
+        top_slice = pool_candidates[: max(6, count * 2)]
+        rng.shuffle(top_slice)
         needed = count - len(chosen)
-        chosen.extend(pool_candidates[:needed])
+        chosen.extend(top_slice[:needed])
         if len(chosen) >= count:
             break
 
@@ -317,10 +332,27 @@ def _definition_questions(
         return []
     for item in definitions:
         distractors = [
-            body for body in bodies if body.lower() != item.body.lower()
+            d.body for d in definitions
+            if d.body.lower() != item.body.lower()
+            and d.term.lower() not in item.body.lower()
+            and item.term.lower() not in d.body.lower()
         ]
+        # Deduplicate while keeping chapter preference & comparable phrasing length
+        seen_d: set[str] = set()
+        unique_d: list[tuple[int, int, str]] = []
+        for d in definitions:
+            low = d.body.lower()
+            if low == item.body.lower() or low in seen_d:
+                continue
+            seen_d.add(low)
+            same_ch = 0 if d.passage.chapter_number == item.passage.chapter_number else 1
+            len_gap = abs(len(d.body) - len(item.body))
+            unique_d.append((same_ch, len_gap, d.body))
+        unique_d.sort(key=lambda t: (t[0], t[1], t[2]))
+        top_d = [t[2] for t in unique_d[:6]]
         rng = random.Random(item.term.lower())
-        rng.shuffle(distractors)
+        rng.shuffle(top_d)
+        distractors = top_d
         prompt = f'Which option best defines "{item.term}"?'
         identifier = _question_id("mcq", prompt, item.body)
         options, index = _mcq_options(
@@ -505,15 +537,93 @@ def _cloze_questions(
     return bank
 
 
+_NCERT_BANK_CACHE: dict[tuple[int, str], list[QuizQuestion]] = {}
+_NCERT_BANK_PATH = (
+    Path(__file__).resolve().parents[2] / "ncert_books" / "ncert_questions_bank.json"
+)
+
+
+def get_ncert_questions(class_level: int, subject: str) -> list[QuizQuestion]:
+    """Return cached 50-questions-per-chapter NCERT bank sorted by difficulty (1 -> 2 -> 3)."""
+    norm_subj = subject.strip().lower()
+    cache_key = (int(class_level), norm_subj)
+    if cache_key in _NCERT_BANK_CACHE:
+        return list(_NCERT_BANK_CACHE[cache_key])
+
+    out: list[QuizQuestion] = []
+    if _NCERT_BANK_PATH.is_file():
+        try:
+            raw = json.loads(_NCERT_BANK_PATH.read_text(encoding="utf-8"))
+            course_key = f"{int(class_level)}:{norm_subj}"
+            items = raw.get(course_key, [])
+            for item in items:
+                out.append(
+                    QuizQuestion(
+                        id=str(item["id"]),
+                        kind="short" if item.get("kind") == "short" else "mcq",
+                        prompt=str(item["prompt"]),
+                        answer=str(item["answer"]),
+                        topic=str(item["topic"]),
+                        difficulty=int(item["difficulty"]),
+                        explanation=str(item["explanation"]),
+                        source=str(item.get("source", "ncert")),
+                        chapter_number=int(item["chapter_number"])
+                        if item.get("chapter_number") is not None
+                        else None,
+                        chapter_title=str(item["chapter_title"])
+                        if item.get("chapter_title") is not None
+                        else None,
+                        options=tuple(str(o) for o in item.get("options", ())),
+                        answer_index=int(item["answer_index"])
+                        if item.get("answer_index") is not None
+                        else None,
+                        keywords=tuple(str(k) for k in item.get("keywords", ())),
+                    )
+                )
+        except Exception:
+            out = []
+
+    if not out:
+        if class_level == 10 and norm_subj == "maths":
+            from ila.ncert_math_questions import get_ncert_math_questions
+
+            out = list(get_ncert_math_questions())
+        else:
+            from ila.ncert_science_problems import get_curated_ncert_problems
+
+            for p in get_curated_ncert_problems(class_level=class_level, subject=norm_subj):
+                out.append(
+                    QuizQuestion(
+                        id=p.id,
+                        kind="short" if p.kind == "short" else "mcq",
+                        prompt=p.prompt,
+                        answer=p.answer,
+                        topic=p.topic,
+                        difficulty=p.difficulty,
+                        explanation=p.explanation,
+                        source=p.source,
+                        chapter_number=p.chapter_number,
+                        chapter_title=p.chapter_title,
+                        options=p.options,
+                        answer_index=p.answer_index,
+                        keywords=p.keywords,
+                    )
+                )
+
+    out.sort(key=lambda q: (q.chapter_number or 0, q.difficulty, 0 if q.source == "ncert" else 1, q.id))
+    _NCERT_BANK_CACHE[cache_key] = out
+    return list(out)
+
+
 def build_question_bank(
     knowledge: KnowledgeBase,
     *,
-    max_questions: int = 240,
+    max_questions: int = 1000,
 ) -> list[QuizQuestion]:
-    """Build a mixed, deterministic question pool from grounded passages.
+    """Build a mixed, deterministic question pool from grounded passages & NCERT bank.
 
-    Lecture questions come first. NCERT textbook exercises and examples
-    provide full curriculum coverage across all chapters for Mathematics.
+    Lecture questions come first. Full NCERT Science & Maths banks provide 50
+    difficulty-sorted questions per chapter across Classes 8, 9, and 10.
     """
     bank: list[QuizQuestion] = []
     lecture_definitions = _definition_records(knowledge, sources={"lecture"})
@@ -521,19 +631,24 @@ def build_question_bank(
     bank.extend(_short_answer_questions(lecture_definitions, limit=30))
     bank.extend(_cloze_questions(knowledge, sources={"lecture"}, max_questions=100))
 
-    is_math = knowledge.course is not None and knowledge.course.subject == "maths"
-    if is_math:
-        from ila.ncert_math_questions import get_ncert_math_questions
-
-        bank.extend(get_ncert_math_questions())
+    course = knowledge.course
+    if course is not None and course.class_level in (8, 9, 10) and course.subject in ("maths", "science"):
+        ncert_qs = get_ncert_questions(course.class_level, course.subject)
+        if ncert_qs:
+            bank.extend(ncert_qs)
+        else:
+            tb_definitions = _definition_records(knowledge, sources={"textbook", "notes"})
+            bank.extend(_definition_questions(tb_definitions))
+            bank.extend(_short_answer_questions(tb_definitions, limit=40))
+            bank.extend(_cloze_questions(knowledge, sources={"textbook", "notes"}, max_questions=120))
     else:
-        # Master notes and extracted NCERT textbook passages for non-math subjects
+        # Classroom-only subjects (English, Social, etc.) or fallback textbooks
         tb_definitions = _definition_records(knowledge, sources={"textbook", "notes"})
         bank.extend(_definition_questions(tb_definitions))
         bank.extend(_short_answer_questions(tb_definitions, limit=40))
         bank.extend(_cloze_questions(knowledge, sources={"textbook", "notes"}, max_questions=120))
 
-    # De-duplicate by id while preserving the definition-first order.
+    # De-duplicate by id while preserving lecture-first + chapter difficulty order.
     unique: dict[str, QuizQuestion] = {}
     for question in bank:
         unique.setdefault(question.id, question)

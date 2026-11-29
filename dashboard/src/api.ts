@@ -124,6 +124,29 @@ export function createNotes(payload: NotesRequest): Promise<NotesResponse> {
   });
 }
 
+export interface NotesImageUploadResponse {
+  url: string;
+  filename: string;
+  alt: string;
+  markdown: string;
+}
+
+export function uploadNotesImage(
+  file: Blob,
+  filename = "diagram.png",
+  alt = "",
+): Promise<NotesImageUploadResponse> {
+  const body = new FormData();
+  body.append("file", file, filename);
+  if (alt.trim()) {
+    body.append("alt", alt.trim());
+  }
+  return request<NotesImageUploadResponse>("/api/notes/images", {
+    method: "POST",
+    body,
+  });
+}
+
 export interface TranscribeOptions {
   classLevel: number;
   subject: string;

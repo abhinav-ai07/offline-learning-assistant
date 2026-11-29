@@ -1,4 +1,4 @@
-import { classroomImages, imageBase64 } from "../../../shared/classroomImages";
+import { classroomImages, imageBase64, resizeNoteImage } from "../../../shared/classroomImages";
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -8,6 +8,7 @@ import {
   getClassChapters, getTeacherClasses,getTeacherLesson,updateTeacherLesson,
   publishTeacherLesson,
   transcribeFile,
+  uploadNotesImage,
 } from "../../../api";
 import { messageOf } from "../../../format";
 import type { AuthUser, ChapterInfo, DemoLine } from "../../../types";
@@ -21,6 +22,7 @@ import {
   DownloadIcon,
   EditIcon,
   FileTextIcon,
+  ImageIcon,
   MicIcon,
   PlayIcon,
   RefreshCwIcon,
@@ -79,6 +81,56 @@ export function LessonStudio({
   const [notesMarkdown, setNotesMarkdown] = useState("");
   const [notesResult, setNotesResult] = useState<any>(null);
   const [notesError, setNotesError] = useState<string | null>(null);
+  const [uploadingNoteImage, setUploadingNoteImage] = useState(false);
+  const [dragOverNotes, setDragOverNotes] = useState(false);
+  const notesEditorRef = useRef<HTMLTextAreaElement | null>(null);
+  const notesImageInputRef = useRef<HTMLInputElement | null>(null);
+
+  const insertImageMarkdownAtCursor = (snippets: string[], selStart: number, selEnd: number) => {
+    const block = snippets.join("\n\n");
+    setNotesMarkdown((prev) => {
+      const safeStart = Math.max(0, Math.min(selStart, prev.length));
+      const safeEnd = Math.max(safeStart, Math.min(selEnd, prev.length));
+      const before = prev.slice(0, safeStart);
+      const after = prev.slice(safeEnd);
+      const lead = before && !before.endsWith("\n\n") ? (before.endsWith("\n") ? "\n" : "\n\n") : "";
+      const trail = after && !after.startsWith("\n\n") ? (after.startsWith("\n") ? "\n" : "\n\n") : "\n";
+      const next = `${before}${lead}${block}${trail}${after}`;
+      const cursor = before.length + lead.length + block.length;
+      window.requestAnimationFrame(() => {
+        if (notesEditorRef.current) {
+          notesEditorRef.current.focus();
+          notesEditorRef.current.setSelectionRange(cursor, cursor);
+        }
+      });
+      return next;
+    });
+  };
+
+  const handleInsertNoteImages = async (files: File[]) => {
+    const imageFiles = files.filter((f) => f.type.startsWith("image/") || /\.(png|jpe?g|webp|gif)$/i.test(f.name));
+    if (!imageFiles.length) return;
+    const el = notesEditorRef.current;
+    const selStart = el ? el.selectionStart : notesMarkdown.length;
+    const selEnd = el ? el.selectionEnd : notesMarkdown.length;
+    setUploadingNoteImage(true);
+    setNotesError(null);
+    try {
+      const snippets: string[] = [];
+      for (const file of imageFiles) {
+        const prepared = await resizeNoteImage(file);
+        const uploaded = await uploadNotesImage(prepared.blob, prepared.filename);
+        snippets.push(uploaded.markdown);
+      }
+      if (snippets.length) {
+        insertImageMarkdownAtCursor(snippets, selStart, selEnd);
+      }
+    } catch (err) {
+      setNotesError(messageOf(err));
+    } finally {
+      setUploadingNoteImage(false);
+    }
+  };
 
   // Step 5 & 6: Saved Lesson & Publishing State
   const [createdLessonId, setCreatedLessonId] = useState<string | null>(null);
@@ -648,18 +700,80 @@ export function LessonStudio({
             </div>
           </div>
 
+          {notesError && (
+            <div className="form-error-alert" style={{ marginBottom: 14 }}>
+              <WarningIcon width={16} height={16} />
+              <span>{notesError}</span>
+            </div>
+          )}
+
           <div className="review-split-view">
             {/* Left: Markdown Editor */}
             <div className="review-editor-pane">
-              <label className="pane-label">
-                <EditIcon width={14} height={14} /> Notes Markdown Editor
-              </label>
+              <div className="editor-header-bar">
+                <label className="pane-label">
+                  <EditIcon width={14} height={14} /> Notes Markdown Editor
+                </label>
+                <div>
+                  <input
+                    ref={notesImageInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif,image/*"
+                    multiple
+                    style={{ display: "none" }}
+                    onChange={(e) => {
+                      const picked = e.target.files ? Array.from(e.target.files) : [];
+                      e.target.value = "";
+                      if (picked.length) void handleInsertNoteImages(picked);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-xs"
+                    disabled={uploadingNoteImage}
+                    onClick={() => notesImageInputRef.current?.click()}
+                  >
+                    <ImageIcon width={14} height={14} />{" "}
+                    {uploadingNoteImage ? "Uploading..." : "Add Image"}
+                  </button>
+                </div>
+              </div>
               <textarea
-                className="form-textarea notes-editor-textarea"
+                ref={notesEditorRef}
+                className={`form-textarea notes-editor-textarea${dragOverNotes ? " drag-over" : ""}`}
                 rows={16}
                 value={notesMarkdown}
                 onChange={(e) => setNotesMarkdown(e.target.value)}
+                onPaste={(e) => {
+                  const items = Array.from(e.clipboardData?.items ?? []);
+                  const pastedImages = items
+                    .filter((item) => item.type.startsWith("image/"))
+                    .map((item) => item.getAsFile())
+                    .filter((f): f is File => f !== null);
+                  if (pastedImages.length) {
+                    e.preventDefault();
+                    void handleInsertNoteImages(pastedImages);
+                  }
+                }}
+                onDragOver={(e) => {
+                  if (Array.from(e.dataTransfer?.types ?? []).includes("Files")) {
+                    e.preventDefault();
+                    setDragOverNotes(true);
+                  }
+                }}
+                onDragLeave={() => setDragOverNotes(false)}
+                onDrop={(e) => {
+                  setDragOverNotes(false);
+                  const dropped = Array.from(e.dataTransfer?.files ?? []).filter((f) => f.type.startsWith("image/"));
+                  if (dropped.length) {
+                    e.preventDefault();
+                    void handleInsertNoteImages(dropped);
+                  }
+                }}
               />
+              <p className="editor-toolbar-hint">
+                Click <strong>Add Image</strong>, paste a screenshot (Ctrl+V), or drag &amp; drop a diagram/photo to insert at the cursor.
+              </p>
             </div>
 
             {/* Right: Live Preview */}
