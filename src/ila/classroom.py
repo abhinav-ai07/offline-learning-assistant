@@ -198,7 +198,7 @@ def grounded_points(complete, sources, evidence, sections, seen, cited):
         )
 
 
-def classroom_notes(settings, lines, title, images, syllabus=None, previous_observations=None):
+def classroom_notes(settings, lines, title, images, syllabus=None, previous_observations=None, *, retain_observations=False):
     started = time.monotonic()
     for image in images:
         validate_image(image)
@@ -245,13 +245,15 @@ def classroom_notes(settings, lines, title, images, syllabus=None, previous_obse
         cited = set()
         for section in chunks(sources, 7000):
             grounded_points(complete, section, evidence, sections, seen, cited)
-    if not sections:
+    if not sections and not (retain_observations and observations):
         raise RuntimeError(
             "Qwen could not support its notes with quotations from the lecture sources"
         )
     summary = "\n\n".join(
         "### " + topic + "\n\n" + "\n".join(points) for topic, points in sections.items()
     )
+    if not sections and observations:
+        summary = "The local vision model recorded the following observations. Review them against each photograph."
     if observations:
         summary += "\n\n## Classroom image observations\n\n" + "\n\n".join(observations)
     return NoteResult(

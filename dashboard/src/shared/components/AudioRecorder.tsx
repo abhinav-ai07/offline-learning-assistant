@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { getStoredToken } from "../../api";
 import type { DemoLine } from "../../types";
 import { MicIcon, PauseIcon, PlayIcon, StopIcon, WarningIcon } from "../../components/icons";
 import { LiveTranscriptBox } from "./LiveTranscriptBox";
@@ -117,9 +116,7 @@ export function AudioRecorder({ onRecordingComplete, disabled }: AudioRecorderPr
       audioChunksRef.current = [];
 
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const token = getStoredToken();
-      const query = token ? `?token=${encodeURIComponent(token)}` : "";
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws/live-mic${query}`);
+      const ws = new WebSocket(`${protocol}//${window.location.host}/ws/live-mic`);
       ws.binaryType = "arraybuffer";
       wsRef.current = ws;
 

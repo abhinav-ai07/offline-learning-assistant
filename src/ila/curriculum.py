@@ -549,6 +549,7 @@ _BROAD_COURSE_CHAPTERS: dict[str, tuple[Chapter, ...]] = {
     "science": (
         Chapter(1, "Physics Foundations: Motion, Force, Optics, Electricity & Magnetism", (
             "motion", "force", "gravitation", "light", "reflection", "refraction", "electricity",
+            "electric charge", "electric force", "like charges", "unlike charges",
             "current", "voltage", "resistance", "ohm", "magnetism", "energy", "sound",
         )),
         Chapter(2, "Chemistry Foundations: Matter, Atoms, Reactions, Acids & Carbon", (

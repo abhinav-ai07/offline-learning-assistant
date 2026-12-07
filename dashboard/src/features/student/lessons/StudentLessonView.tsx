@@ -1,3 +1,4 @@
+import { downloadLesson } from "../../../offline";
 import { useEffect, useMemo, useState } from "react";
 import {
   getStudentLessonDetail,
@@ -43,6 +44,7 @@ export function StudentLessonView({
   const [isCompleted, setIsCompleted] = useState(false);
   const [activeTab, setActiveTab] = useState<LessonTab>("overview");
   const [transcriptSearch, setTranscriptSearch] = useState("");
+  const [downloadStatus,setDownloadStatus] = useState("");
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -202,6 +204,11 @@ export function StudentLessonView({
           <span>Chapter {lesson.chapter_number}: {lesson.chapter_title}</span>
         </div>
         <h2 className="lesson-main-title">{lesson.title}</h2>
+        <button disabled={downloadStatus==="Downloading..."} onClick={async () => {
+          setDownloadStatus("Downloading...");
+          try { await downloadLesson(studentKey,lesson.id); setDownloadStatus("Available in Downloaded lessons"); }
+          catch(e) {setDownloadStatus(String(e));}
+        }}>Download for home</button><span role="status">{downloadStatus}</span>
         <div className="hero-meta-row">
           <span>
             {lesson.is_student_generated || lesson.status === "student_private"

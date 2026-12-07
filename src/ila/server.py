@@ -42,13 +42,14 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import re
 import threading
 from datetime import UTC, date, datetime
 from pathlib import Path
 import shutil
 from typing import Annotated, Any, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import (
     Depends,
@@ -218,6 +219,7 @@ class _RealtimeHub:
                 "user_id": user.get("id"),
                 "role": user.get("role"),
                 "class_level": user.get("class_level"),
+                "section": user.get("section"),
             }
 
     def unregister(self, ws: WebSocket) -> None:
@@ -229,6 +231,7 @@ class _RealtimeHub:
         event_type: str,
         *,
         class_level: int | None = None,
+        section: str | None = None,
         target_user_id: str | None = None,
         roles: tuple[str, ...] | None = None,
         data: dict[str, Any] | None = None,
@@ -244,7 +247,7 @@ class _RealtimeHub:
             if (
                 class_level is not None
                 and meta.get("role") == "student"
-                and meta.get("class_level") != class_level
+                and (meta.get("class_level") != class_level or (section and meta.get("section") != section))
                 and meta.get("user_id") != target_user_id
             ):
                 continue
@@ -265,6 +268,7 @@ def _emit_realtime_event(
     event_type: str,
     *,
     class_level: int | None = None,
+    section: str | None = None,
     target_user_id: str | None = None,
     roles: tuple[str, ...] | None = None,
     data: dict[str, Any] | None = None,
@@ -279,6 +283,7 @@ def _emit_realtime_event(
     coro = REALTIME_HUB.broadcast(
         event_type,
         class_level=class_level,
+        section=section,
         target_user_id=target_user_id,
         roles=roles,
         data=data,
@@ -1218,7 +1223,7 @@ def delete_school_account(
 
 
 @app.post("/api/auth/login")
-def auth_login(request: LoginRequest, response: Response) -> dict[str, Any]:
+def auth_login(request: LoginRequest, response: Response, http: Request) -> dict[str, Any]:
     ident = (request.identifier or request.email_or_username or "").strip()
     candidates: list[dict[str, Any]] = []
 
@@ -1301,7 +1306,7 @@ def auth_login(request: LoginRequest, response: Response) -> dict[str, Any]:
         value=token,
         httponly=True,
         samesite="lax",
-        secure=False,
+        secure=http.url.scheme == "https",
         max_age=max_age,
     )
 
@@ -1360,6 +1365,8 @@ def health() -> dict[str, Any]:
         "version": __version__,
         "schema": SCHEMA_VERSION,
         "asr_loaded": REGISTRY.loaded(),
+        "school_exchange": (SETTINGS.data_dir / "exchange.sqlite3").is_file() and not os.environ.get("ILA_DEVICE_HOME"),
+        "device_workspace": bool(os.environ.get("ILA_DEVICE_HOME")),
     }
 
 
@@ -2273,7 +2280,7 @@ async def ask_question(request: AskRequest, current_user: Annotated[dict, Depend
     norm_chapter = request.chapter if request.chapter and request.chapter > 0 else None
     if not request.lines and not request.text and not request.session_id:
         lessons = _store().list_lessons(
-            class_level=current_user["class_level"],
+            class_level=current_user["class_level"], section=current_user["section"],
             subject=name,
             status="published",
         )
@@ -2352,7 +2359,8 @@ def start_quiz(
     elif request.chapter_number:
         lvl, subj_norm = _selection(request.class_level, request.subject)
         material = _store().list_lessons(
-            class_level=current_user["class_level"], subject=subj_norm, status="published"
+            class_level=current_user["class_level"], section=current_user["section"],
+            subject=subj_norm, status="published"
         )
         combined_ch = "\n".join(
             l["transcript"] for l in material if l["chapter_number"] == request.chapter_number
@@ -2372,9 +2380,6 @@ def start_quiz(
             demo_match = next(
                 (d for d in DEMOS if d.subject == subj_norm and d.chapter_number == request.chapter_number and d.class_level == lvl),
                 None,
-            ) or next(
-                (d for d in DEMOS if d.subject == subj_norm and d.chapter_number == request.chapter_number),
-                None,
             )
             if demo_match is not None:
                 request.lines = [
@@ -2392,7 +2397,16 @@ def start_quiz(
         class_level=level,
         subject=name,
     )
-    pool = build_question_bank(knowledge)
+    chapters = None
+    if request.lesson_id:
+        chapters = {lesson["chapter_number"]}
+    elif request.chapter_number:
+        chapters = {request.chapter_number}
+    elif request.text or request.lines or request.session_id:
+        chapters = {match.chapter.number for match in knowledge.chapter_matches}
+    pool = build_question_bank(knowledge, chapters=chapters, include_lecture=bool(
+        request.text or request.lines or request.session_id or chapters is None
+    ))
     if request.topic and not any(
         question.topic and request.topic.strip().lower() in question.topic.lower()
         for question in pool
@@ -2406,7 +2420,8 @@ def start_quiz(
                 (
                     d
                     for d in DEMOS
-                    if q_topic in d.title.lower() or q_topic in d.chapter.lower()
+                    if d.class_level == level and d.subject == name
+                    and (q_topic in d.title.lower() or q_topic in d.chapter.lower())
                 ),
                 None,
             )
@@ -2465,8 +2480,8 @@ def answer_quiz(
     request: QuizAnswerRequest,
     current_user: Annotated[dict[str, Any] | None, Depends(require_student)] = None,
 ) -> dict[str, Any]:
+    quiz_data = _store().get_quiz(request.quiz_id)
     if current_user and current_user.get("role") == "student":
-        quiz_data = _store().get_quiz(request.quiz_id)
         if quiz_data:
             s_id = current_user.get("student_identifier") or current_user["id"]
             if quiz_data["student_id"] not in (s_id, current_user["id"]):
@@ -2490,11 +2505,14 @@ def answer_quiz(
                                   (request.quiz_id,current_user["id"])).fetchone()
             if link:
                 _store().record_lesson_activity(current_user["id"],link[0],"quiz_completed",{"score":result["progress"]["score"]})
+        if quiz_data:
+            for teacher in _store().doubt_teachers(current_user["id"]):
+                if teacher["subject"] == quiz_data["subject"]:
+                    _emit_realtime_event("quiz_updated", target_user_id=teacher["id"])
         _emit_realtime_event(
             "quiz_updated",
             class_level=current_user.get("class_level") if current_user else None,
             target_user_id=current_user["id"] if current_user else None,
-            roles=("teacher", "student"),
             data={"quiz_id": request.quiz_id, "completed": bool(result.get("completed"))},
         )
         return result
@@ -2623,7 +2641,7 @@ def get_student_overview(
     section = enrollment.get("section", "A")
 
     today_lessons = _store().list_lessons(
-        class_level=class_level,
+        class_level=class_level, section=section,
         status="published",
         limit=6,
     )
@@ -2643,8 +2661,8 @@ def get_student_overview(
             (class_level,section,date.today().isoformat()))]
         data["pending_quizzes"] = [dict(r) for r in db.execute("""SELECT l.id,l.title FROM lessons l
             LEFT JOIN lesson_completions c ON l.id=c.lesson_id AND c.student_id=?
-            WHERE l.status='published' AND l.class_level=? AND coalesce(c.quiz_completed,0)=0
-            ORDER BY l.published_at DESC LIMIT 10""",(current_user["id"],class_level))]
+            WHERE l.status='published' AND l.class_level=? AND l.section=? AND coalesce(c.quiz_completed,0)=0
+            ORDER BY l.published_at DESC LIMIT 10""",(current_user["id"],class_level,section))]
     data["timetable"] = timetable
     data["notifications"] = notifications
     return data
@@ -2683,7 +2701,7 @@ def _published_lesson(lesson_id, current_user):
 
     enrollment = _store().get_student_enrollment(current_user["id"])
     user_level = enrollment.get("class_level", 10)
-    if lesson["class_level"] != user_level:
+    if lesson["class_level"] != user_level or lesson["section"] != enrollment.get("section", "A"):
         raise HTTPException(status_code=403, detail="Forbidden: Lesson is not for your class")
 
     return lesson
@@ -2700,14 +2718,130 @@ def student_lesson_detail(
     _emit_realtime_event(
         "student_activity",
         class_level=lesson["class_level"],
-        target_user_id=current_user["id"],
-        roles=("teacher",),
+        target_user_id=lesson["teacher_id"],
         data={"lesson_id": lesson_id, "event_type": "opened"},
     )
     return {
         "lesson": lesson,
         "completion": completion,
     }
+
+
+@app.get("/api/student/lessons/{lesson_id}/download")
+def download_lesson(lesson_id: str, user: Annotated[dict, Depends(require_student)]):
+    import hashlib
+
+    lesson = _published_lesson(lesson_id, user)
+    knowledge, _ = _knowledge_base(lines=[], session_id=None, class_level=lesson["class_level"],
+        subject=lesson["subject"], text=lesson["transcript"] + "\n" + lesson["notes_markdown"])
+    bank = build_question_bank(knowledge, chapters={lesson["chapter_number"]})
+    questions = [q for q in bank if q.answer_index is not None][:5]
+    encoded = json.dumps([q.state() for q in questions], sort_keys=True)
+    version = hashlib.sha256((lesson_id + encoded).encode()).hexdigest()
+    with _store()._connection() as db:
+        files = [dict(row) for row in db.execute("SELECT id,name,mime FROM lesson_files WHERE lesson_id=?", (lesson_id,))]
+        db.execute("INSERT OR IGNORE INTO offline_quizzes VALUES (?,?,?)", (version, lesson_id, encoded))
+    return {"files": files, "owner": user["id"], "lesson": lesson, "version": version,
+            "questions": [q.public() for q in questions],
+            "faqs": _store().list_faqs(user["id"], subject=lesson["subject"])}
+
+
+@app.post("/api/teacher/lessons/{lesson_id}/files")
+async def add_lesson_file(lesson_id: str, file: UploadFile, user: Annotated[dict, Depends(require_teacher)]):
+    teacher_get_lesson(lesson_id, user)
+    data = await file.read(16 * 1024 * 1024 + 1)
+    if len(data) > 16 * 1024 * 1024:
+        raise HTTPException(413, "Choose a file under 16 MiB")
+    mime = next((kind for signature, kind in [(b"%PDF-", "application/pdf"),
+        (bytes.fromhex("89504e470d0a1a0a"), "image/png"), (bytes.fromhex("ffd8ff"), "image/jpeg")]
+        if data.startswith(signature)), None)
+    if not mime:
+        raise HTTPException(422, "Choose a PDF, PNG or JPEG")
+    file_id = uuid4().hex
+    with _store()._connection() as db:
+        db.execute("INSERT INTO lesson_files VALUES (?,?,?,?,?)", (file_id, lesson_id, file.filename, mime, data))
+    return {"id": file_id}
+
+
+@app.get("/api/student/lessons/{lesson_id}/files/{file_id}")
+def download_file(lesson_id: str, file_id: str, user: Annotated[dict, Depends(require_student)]):
+    _published_lesson(lesson_id, user)
+    with _store()._connection() as db:
+        row = db.execute("SELECT mime,content FROM lesson_files WHERE id=? AND lesson_id=?", (file_id, lesson_id)).fetchone()
+    if not row:
+        raise HTTPException(404, "File unavailable")
+    return Response(content=row["content"], media_type=row["mime"], headers={"X-Content-Type-Options": "nosniff","Content-Disposition":"attachment"})
+
+
+@app.get("/api/student/lessons/{lesson_id}/recording")
+def download_recording(lesson_id: str, user: Annotated[dict, Depends(require_student)]):
+    lesson = _published_lesson(lesson_id, user)
+    base = _store().path.parent
+    directory = (base / "recordings" / f"class_{lesson['class_level']}" / lesson["subject"] / lesson["teacher_id"]).resolve()
+    path = (base / (lesson.get("audio_path") or "")).resolve()
+    if not path.is_relative_to(directory) or not path.is_file():
+        raise HTTPException(404, "Recording unavailable")
+    return FileResponse(path)
+
+
+class OfflineAnswers(BaseModel):
+    owner: str
+    event_id: UUID
+    version: str
+    answers: list[int] = Field(max_length=5)
+
+
+@app.post("/api/student/lessons/{lesson_id}/results")
+def sync_answers(lesson_id: str, body: OfflineAnswers, user: Annotated[dict, Depends(require_student)]):
+    if user["id"] != body.owner:
+        raise HTTPException(403, "Sign in as the owner of this download")
+    lesson = _published_lesson(lesson_id, user)
+    with _store()._connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT questions FROM offline_quizzes WHERE version=? AND lesson_id=?",
+                         (body.version, lesson_id)).fetchone()
+        if not row:
+            raise HTTPException(422, "Unknown downloaded quiz")
+        questions = json.loads(row[0])
+        if not questions or len(body.answers) != len(questions) or any(
+            not 0 <= a < len(q["options"]) for a, q in zip(body.answers, questions)
+        ):
+            raise HTTPException(422, "Select an answer for every question")
+        answers = json.dumps(body.answers)
+        key = (user["id"], str(body.event_id))
+        previous = db.execute("SELECT version, answers, score FROM offline_results WHERE student_id=? AND event_id=?", key).fetchone()
+        if previous:
+            if tuple(previous)[:2] != (body.version, answers):
+                raise HTTPException(409, "Conflicting quiz identifier")
+            return {"score": previous["score"]}
+        score = sum(a == q["answer_index"] for a, q in zip(body.answers, questions)) / len(questions)
+        db.execute("INSERT INTO offline_results VALUES (?,?,?,?,?)", (*key, body.version, answers, score))
+        from ila.quiz import update_mastery_score
+
+        store = _store()
+        student_key = user.get("student_identifier") or user["id"]
+        state = {"questions": questions, "answered": len(questions), "length": len(questions),
+                 "correct": sum(a == q["answer_index"] for a, q in zip(body.answers, questions)),
+                 "score": score, "current": None, "remaining": []}
+        quiz_id = store.create_quiz(student_id=student_key, class_level=lesson["class_level"],
+            subject=lesson["subject"], topic=lesson["chapter_title"], state=state, db=db)
+        store.update_quiz(quiz_id, state=state, completed=True, score=score, db=db)
+        db.execute("INSERT INTO lesson_quizzes VALUES (?,?,?)", (quiz_id, lesson_id, user["id"]))
+        for answer, question in zip(body.answers, questions):
+            correct = answer == question["answer_index"]
+            topic = question["topic"]
+            mastery = db.execute("SELECT attempts,correct,score FROM mastery WHERE student_id=? AND topic=?",
+                                 (student_key, topic)).fetchone()
+            attempts, successes, previous_score = mastery or (0, 0, 0.5)
+            store.save_mastery(student_key, topic, attempts=attempts+1, correct=successes+int(correct),
+                score=update_mastery_score(previous_score, correct=correct, difficulty=question["difficulty"]), db=db)
+            store.record_attempt(quiz_id=quiz_id, student_id=student_key, question_id=question["id"],
+                topic=topic, difficulty=question["difficulty"], prompt=question["prompt"],
+                expected=question["answer"], response=question["options"][answer], correct=correct, db=db)
+        now = db.execute("SELECT CURRENT_TIMESTAMP").fetchone()[0]
+        _store()._write_lesson_activity(db, user["id"], lesson_id, "quiz_completed", {"score": score}, now)
+    _emit_realtime_event("student_activity", target_user_id=lesson["teacher_id"])
+    return {"score": score}
 
 
 @app.post("/api/student/lessons/{lesson_id}/activity")
@@ -2721,8 +2855,7 @@ def student_record_activity(
     _emit_realtime_event(
         "student_activity",
         class_level=lesson["class_level"],
-        target_user_id=current_user["id"],
-        roles=("teacher",),
+        target_user_id=lesson["teacher_id"],
         data={"lesson_id": lesson_id, "event_type": request.event_type},
     )
     return {"status": "ok"}
@@ -2739,14 +2872,15 @@ def student_mark_lesson_complete(
     _emit_realtime_event(
         "student_activity",
         class_level=lesson["class_level"],
-        target_user_id=current_user["id"],
-        roles=("teacher", "student"),
+        target_user_id=lesson["teacher_id"],
         data={"lesson_id": lesson_id, "event_type": "completed", "completed": request.completed},
     )
     return completion
 
 
 class SubmitDoubt(BaseModel):
+    event_id: UUID | None = None
+    owner: str | None = None
     subject: str
     chapter_number: int
     teacher_id: str
@@ -2765,6 +2899,12 @@ def doubt_teachers(user: Annotated[dict, Depends(require_student)]):
     return _store().doubt_teachers(user["id"])
 
 
+@app.get("/api/student/offline-inbox")
+def offline_inbox(user: Annotated[dict, Depends(require_student)]):
+    return {"owner": user["id"], "faqs": _store().list_faqs(user["id"]),
+            "replies": _store().list_doubts(user["id"])}
+
+
 @app.get("/api/student/doubts")
 def student_doubts(user: Annotated[dict, Depends(require_student)]):
     return _store().list_doubts(user["id"])
@@ -2772,11 +2912,13 @@ def student_doubts(user: Annotated[dict, Depends(require_student)]):
 
 @app.post("/api/student/doubts")
 def submit_doubt(body: SubmitDoubt, user: Annotated[dict, Depends(require_student)]):
+    if body.owner is not None and body.owner != user["id"]:
+        raise HTTPException(403, "Sign in as the owner of this download")
     if not body.question.strip():
         raise HTTPException(422, "Enter a question.")
     try:
         doubt_id = _store().submit_doubt(user["id"], body.teacher_id, body.subject,
-                                          body.chapter_number, body.question.strip())
+                                          body.chapter_number, body.question.strip(), str(body.event_id) if body.event_id else None)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     _emit_realtime_event("doubt_updated", target_user_id=body.teacher_id)
@@ -2827,7 +2969,7 @@ def respond_to_doubt(doubt_id: str, body: DoubtResponse, user: Annotated[dict, D
         raise HTTPException(409, str(exc)) from exc
     _emit_realtime_event("doubt_updated", target_user_id=doubt["student_id"])
     if body.action != "reply":
-        _emit_realtime_event("faq_updated", class_level=doubt["class_level"], roles=("student",))
+        _emit_realtime_event("faq_updated", class_level=doubt["class_level"], section=doubt["section"], roles=("student",))
     return {"status": "ok"}
 
 
@@ -3013,9 +3155,9 @@ def teacher_update_lesson(
         raise HTTPException(status_code=400, detail="Failed to update lesson")
     _emit_realtime_event(
         "lesson_updated",
-        class_level=lesson["class_level"],
+        class_level=lesson["class_level"], section=lesson["section"],
         target_user_id=current_user["id"],
-        roles=("student", "teacher"),
+        roles=("student",),
         data={"lesson_id": lesson_id},
     )
     return {"status": "ok", "message": "Lesson updated successfully"}
@@ -3039,9 +3181,9 @@ def teacher_publish_lesson(
     published = _store().publish_lesson(lesson_id, current_user["id"])
     _emit_realtime_event(
         "lesson_published",
-        class_level=lesson["class_level"],
+        class_level=lesson["class_level"], section=lesson["section"],
         target_user_id=current_user["id"],
-        roles=("student", "teacher"),
+        roles=("student",),
         data={"lesson_id": lesson_id, "subject": lesson["subject"], "chapter_number": lesson["chapter_number"]},
     )
     return {
@@ -3067,9 +3209,9 @@ def teacher_archive_lesson(
     _store().archive_lesson(lesson_id, current_user["id"])
     _emit_realtime_event(
         "lesson_archived",
-        class_level=lesson["class_level"],
+        class_level=lesson["class_level"], section=lesson["section"],
         target_user_id=current_user["id"],
-        roles=("student", "teacher"),
+        roles=("student",),
         data={"lesson_id": lesson_id},
     )
     return {"status": "archived", "message": "Lesson archived"}
@@ -3531,6 +3673,10 @@ class SPAStaticFiles(StaticFiles):
                     return self._no_cache_index(index_path)
             raise
 
+
+from ila.device_routes import register as register_device_routes
+
+register_device_routes(app, _store, SETTINGS, get_current_user, _classroom_uploads, _transcribe_audio_lines, _stream_upload_to_path)
 
 if DASHBOARD_DIST.is_dir():
     app.mount("/", SPAStaticFiles(directory=str(DASHBOARD_DIST), html=True), name="dashboard")

@@ -37,42 +37,19 @@ import type {
   TranscribeResponse,
 } from "./types";
 
-const TOKEN_KEY = "ila.token";
-const AUTH_VERSION_KEY = "ila.auth-version";
-const AUTH_VERSION = "2";
+// Existing installations used a script-readable bearer token. The browser now
+// sends the server's HttpOnly cookie for HTTP and same-origin WebSockets.
+try { localStorage.removeItem("ila.token"); } catch { /* storage disabled */ }
 
-export function getStoredToken(): string | null {
-  try {
-    if (window.localStorage.getItem(AUTH_VERSION_KEY) !== AUTH_VERSION) {
-      window.localStorage.removeItem(TOKEN_KEY);
-      window.localStorage.setItem(AUTH_VERSION_KEY, AUTH_VERSION);
-    }
-    return window.localStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
-  }
-}
-
-export function setStoredToken(token: string | null): void {
-  try {
-    if (token) {
-      window.localStorage.setItem(TOKEN_KEY, token);
-    } else {
-      window.localStorage.removeItem(TOKEN_KEY);
-    }
-  } catch {
-    // Ignore storage errors
-  }
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message); }
 }
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = getStoredToken();
   const headers = new Headers(init?.headers);
-  if (token && !headers.has("Authorization")) {
-    headers.set("Authorization", `Bearer ${token}`);
-  }
 
   const response = await fetch(path, {
+    cache: "no-store",
     ...init,
     headers,
     credentials: "include",
@@ -85,7 +62,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       // Keep the status text when the body is not JSON.
     }
-    throw new Error(detail);
+    throw new ApiError(response.status, detail);
   }
   return (await response.json()) as T;
 }
@@ -186,11 +163,7 @@ async function readNdjsonStream<T>(
   body: FormData,
   callbacks: StreamTranscriptCallbacks = {},
 ): Promise<T> {
-  const token = getStoredToken();
   const headers = new Headers();
-  if (token) {
-    headers.set("Authorization", `Bearer ${token}`);
-  }
   const response = await fetch(path, {
     method: "POST",
     headers,
@@ -478,9 +451,6 @@ export async function registerStudent(payload: RegisterStudentPayload): Promise<
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (data.token) {
-    setStoredToken(data.token);
-  }
   return data;
 }
 
@@ -498,9 +468,6 @@ export async function registerTeacher(payload: RegisterTeacherPayload): Promise<
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (data.token) {
-    setStoredToken(data.token);
-  }
   return data;
 }
 
@@ -534,9 +501,6 @@ export async function login(payload: LoginPayload): Promise<AuthResponse> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (data.token) {
-    setStoredToken(data.token);
-  }
   return data;
 }
 
@@ -546,12 +510,12 @@ export async function logout(): Promise<{ status: string }> {
       method: "POST",
     });
   } finally {
-    setStoredToken(null);
+    localStorage.removeItem("ila.library.owner");
   }
 }
 
 export function getMe(): Promise<{ user: AuthUser }> {
-  return request<{ user: AuthUser }>("/api/auth/me");
+  return request<{ user: AuthUser }>("/api/auth/me", {signal: AbortSignal.timeout(5000)});
 }
 
 export interface BootstrapTeacherPayload {
@@ -567,9 +531,6 @@ export async function bootstrapTeacher(payload: BootstrapTeacherPayload): Promis
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (data.token) {
-    setStoredToken(data.token);
-  }
   return data;
 }
 

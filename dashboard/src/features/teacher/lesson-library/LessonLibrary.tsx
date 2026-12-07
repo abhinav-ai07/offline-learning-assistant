@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { archiveTeacherLesson, getTeacherLessons, publishTeacherLesson } from "../../../api";
+import { request, archiveTeacherLesson, getTeacherLessons, publishTeacherLesson } from "../../../api";
 import { subscribeRealtime } from "../../../realtime";
 import { messageOf } from "../../../format";
 import type { AuthUser, LessonSummary } from "../../../types";
@@ -27,6 +27,7 @@ export function LessonLibrary({ user, onOpenLesson, onEditInStudio }: LessonLibr
   const [lessons, setLessons] = useState<LessonSummary[]>([]);
   const [allLessons, setAllLessons] = useState<LessonSummary[]>([]);
 
+  const [fileStatus, setFileStatus] = useState({lesson:"",message:""});
   // Filter states
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -231,6 +232,16 @@ export function LessonLibrary({ user, onOpenLesson, onEditInStudio }: LessonLibr
                         <span className="teacher-box-name">{teacherName}</span>
                       </div>
                     </div>
+                    <label>Add PDF or image<input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={async e => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const data = new FormData();
+                      data.append("file", file);
+                      try {
+                        await request(`/api/teacher/lessons/${lesson.id}/files`, {method:"POST",body:data});
+                        setFileStatus({lesson:lesson.id,message:"Added " + file.name});
+                      } catch (err) { setFileStatus({lesson:lesson.id,message:String(err)}); }
+                    }}/></label><small role="status">{fileStatus.lesson === lesson.id && fileStatus.message}</small>
                   </td>
                   <td>
                     <div className="location-badges-row">
@@ -291,4 +302,3 @@ export function LessonLibrary({ user, onOpenLesson, onEditInStudio }: LessonLibr
     </div>
   );
 }
-

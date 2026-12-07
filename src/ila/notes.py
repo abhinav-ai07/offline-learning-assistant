@@ -470,7 +470,7 @@ SYSTEM_PROMPT = (
     "academic notes (using LaTeX $...$ for formulas when helpful). Actively omit spoken "
     "filler, casual slide chatter (e.g. 'you can also say', 'negative 3 comma 0'), random "
     "example coordinates, or incomplete fragments that do not make sense on their own. "
-    "Never invent outside facts, examples, or opinions."
+    "Never add outside facts, examples, or opinions."
 )
 
 

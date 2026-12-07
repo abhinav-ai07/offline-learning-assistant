@@ -1,9 +1,12 @@
+import { DeviceReports } from "../features/teacher/DeviceReports";
+import { Library, SyncStatus } from "../OfflineLibrary";
+import { activeOwner, selectOwner } from "../offline";
 import { useDoubtNotifications } from "../features/useDoubtNotifications";
 import { StudentDoubts, TeacherDoubts } from "../features/Doubts";
 
 import { Administration, PortalLogin } from "../School";
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { getMe, getStudentNotifications, logout } from "../api";
+import { ApiError, getMe, getStudentNotifications, logout } from "../api";
 import { useRealtimeConnection } from "../realtime";
 import type { AppNotification, AuthUser, LessonDetail } from "../types";
 import type { BreadcrumbItem } from "../shared/components/Breadcrumbs";
@@ -33,6 +36,7 @@ const CalendarPage = lazy(() =>
 export function AppRouter() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const { reminders, dismissReminder } = useCalendarReminders(user?.id);
+  const [disconnected,setDisconnected] = useState(false);
   const [authChecking, setAuthChecking] = useState(true);
   const [theme, setTheme] = useState<"dark" | "light">(() => {
     return (localStorage.getItem("ila_theme") as "dark" | "light") || "light";
@@ -55,6 +59,11 @@ export function AppRouter() {
   const [editLesson, setEditLesson] = useState<string>();
   const [teacherSection, setTeacherSection] = useState<TeacherNavSection>("overview");
 
+  const [schoolExchange,setSchoolExchange] = useState(false);
+  const [deviceWorkspace, setDeviceWorkspace] = useState(false);
+  useEffect(() => {
+    fetch("/api/health").then(r => r.json()).then(h => {setDeviceWorkspace(h.device_workspace === true);setSchoolExchange(h.school_exchange === true)}).catch(() => {});
+  }, []);
   // Apply theme
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -92,6 +101,7 @@ export function AppRouter() {
       .then((res) => {
         if (!isMounted) return;
         setUser(res.user);
+        selectOwner(res.user.role === "student" ? res.user.id : null);
 
         // Direct to appropriate portal based on role
         if (res.user.role === "admin") {
@@ -106,8 +116,10 @@ export function AppRouter() {
           }
         }
       })
-      .catch(() => {
+      .catch((error) => {
         if (!isMounted) return;
+        if (error instanceof TypeError || error?.name === "TimeoutError" || (error instanceof ApiError && error.status >= 500)) setDisconnected(true);
+        else selectOwner(null);
         setUser(null);
       })
       .finally(() => {
@@ -190,6 +202,7 @@ export function AppRouter() {
   };
 
   const handleAuthSuccess = (authUser: AuthUser) => {
+    selectOwner(authUser.role === "student" ? authUser.id : null);
     setUser(authUser);
 
     if (authUser.role === "admin") {
@@ -215,6 +228,8 @@ export function AppRouter() {
   }
 
   // ===================== UNAUTHENTICATED ROUTES =====================
+  const libraryOwner = user?.role === "student" ? user.id : disconnected ? activeOwner() : null;
+  if (libraryOwner && (disconnected || currentPath === "/student/downloads")) return <Library owner={libraryOwner}/>;
   if (!user) {
     const role = currentPath.startsWith("/admin")
       ? "admin"
@@ -289,7 +304,9 @@ export function AppRouter() {
           theme={theme}
           onToggleTheme={toggleTheme}
         >
-          <CalendarReminderToasts reminders={reminders} onDismiss={dismissReminder} />
+          <a href="/student/downloads">Downloaded lessons</a><SyncStatus owner={user.id}/>
+          {deviceWorkspace && <p><a href="/device">Open local learning workspace and school exchange</a></p>}
+        <CalendarReminderToasts reminders={reminders} onDismiss={dismissReminder} />
           {studentSection === "overview" && (
             <StudentOverview
               user={user}
@@ -443,6 +460,7 @@ export function AppRouter() {
         theme={theme}
         onToggleTheme={toggleTheme}
       >
+        {deviceWorkspace && <p><a href="/device">Open local learning workspace and school exchange</a></p>}
         <CalendarReminderToasts reminders={reminders} onDismiss={dismissReminder} />
         {teacherSection === "overview" && (
           <TeacherOverview
@@ -521,6 +539,7 @@ export function AppRouter() {
           />
         )}
 
+        {schoolExchange && (teacherSection === "activity" || teacherSection === "insights") && <DeviceReports />}
         {teacherSection === "activity" && (
           <StudentActivity user={user} />
         )}

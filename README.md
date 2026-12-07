@@ -1,10 +1,44 @@
 # Offline Intelligent Lecture Assistant
 
+ILA turns classroom audio and images into study material. Teachers publish lessons and review activity. Students can read notes, ask questions, practise and send doubts. What works away from school depends on what was installed or downloaded first.
+
+| Mode | Where to start | When the school is unreachable |
+| --- | --- | --- |
+| School | HTTPS school address, then the admin, teacher or student portal | The central APIs and reports need a connection. |
+| Student browser | Download a published lesson, then open `/student/downloads` | Read cached material and queue fixed quiz attempts and doubts in the same browser profile. |
+| Enrolled Windows device | Run the device launcher and open `http://127.0.0.1:8765/device` | Local models support notes, questions and generated quizzes. Pending records retry while the launcher runs. |
+
+## Start here
+
+1. **Develop locally.** Follow [installation](docs/installation.md) for Python 3.11, uv, Node.js, npm and the Windows model setup. Use a separate development home and an unused port.
+2. **Host a school.** Prepare a database and trusted TLS certificate using [school setup](docs/school.md). Copy [the INI example](school.local.example.ini) only for a new deployment. From the repository root run `.\start.bat`.
+3. **Set up a laptop.** Issue a separate enrollment for each account. Extract the verified kit, run `.\install-device.ps1` with that enrollment and a new private home, then `.\start-device.ps1` with the same home. See the [teacher and student commands](docs/distributed-devices.md).
+4. **Check the installation.** See [offline workflows and limitations](docs/offline.md) and [development and test instructions](docs/contributing.md).
+
+## How the pieces fit
+
+The React and TypeScript dashboard calls Python FastAPI through HTTP and WebSockets. FastAPI reads SQLite and local lesson files. Whisper transcribes recordings. The device kit uses llama.cpp with Qwen and a vision projector. Device launchers bind to loopback and exchange authorized records with the school over HTTPS. See [architecture](docs/architecture.md).
+
+| Location | Responsibility |
+| --- | --- |
+| `dashboard/src`, `dashboard/public`, `dashboard/dist` | React code, static resources and the production Vite build served by FastAPI |
+| `src/ila` | API, identity, storage, curriculum, AI, quiz and device logic |
+| `scripts` | Model setup, packaging, installation and device startup |
+| `tests`, `dashboard/test-*.mjs` | Python and browser checks. The browser scripts resolve Playwright from the dashboard. |
+| `docs`, `notes` | Guides and educational examples. The kit includes the notes directory. |
+| `.env.example`, `school.local.example.ini` | Development settings and school deployment templates |
+
+**Known limitations.** Browser storage is specific to the origin and profile. Clearing it can lose pending work. Device sync transfers lesson text and selected records. Download binary attachments separately. Real classroom accuracy, resource needs and network trust require checks on the target laptops. Review generated answers before teaching from them.
+
+[Windows school LAN deployment, offline learning and recovery](docs/school.md)
+
+[Three-laptop installation, offline AI and verification report](docs/distributed-devices.md)
+
 ## School portals
 
-From the sem5 directory, run `python start.py` or open `start.bat`. On the first interactive launch, the application prompts for a school administrator. You can also provision an administrator with `python start.py --create-admin`. The password prompt hides its input. The launcher uses the project's `.ila` directory for its database, recordings and models.
+From the repository root, run `.\.venv\Scripts\python.exe start.py` or open `start.bat`. On the first interactive development launch, the application prompts for an administrator. School mode requires an existing database and uses the home in `school.local.ini`. If both development database locations exist, select one explicitly with `ILA_HOME`.
 
-Open [Administration](http://127.0.0.1:8765/admin/login), [Teacher](http://127.0.0.1:8765/teacher/login) or [Student](http://127.0.0.1:8765/student/login). In Administration, use Classes to manage sections, then Students and Teachers to issue credentials and assign classes and subjects. Each portal includes a password change action.
+For local development, open [Administration](http://127.0.0.1:8765/admin/login), [Teacher](http://127.0.0.1:8765/teacher/login) or [Student](http://127.0.0.1:8765/student/login). In Administration, use Classes to manage sections, then Students and Teachers to issue credentials and assign classes and subjects. Each portal includes a password change action.
 
 The administration directory starts with Class 10, Section A. Add other supported classes later from Classes & Sections; each new class starts with Section A.
 Administrators can permanently delete student or teacher accounts; deleting a student also removes their learning records, while deleting a teacher removes their lessons and assignments.
@@ -16,7 +50,7 @@ Teachers can save a lesson draft in Lesson Studio and reopen it in the Lesson Li
 
 
 On-device lecture assistant for **SDG 4 (Quality Education)** — no cloud, no API keys, no internet
-after setup. The repository now covers the full study loop:
+for local inference after setup. Shared school features require network access to the school host.
 
 1. **Caption** a live lecture or uploaded recording with local Whisper.
 2. **Summarise** it into grounded, timestamped notes (TextRank + a small local LLM).
@@ -46,16 +80,16 @@ mic / file ──▶ adaptive VAD ──▶ utterance segmenter ──▶ faster
 
 ## One-Click Setup & Run (Windows)
 
-Simply double-click or run:
+**Use only on a dedicated development machine with port 8765 free.** The installer attempts to stop processes using that port. Never run it on a serving school host. Use [school deployment](docs/school.md) for a shared server.
 
 ```cmd
 install-run.bat
 ```
 
 This automated script will:
-1. Detect or configure your Python 3.11+ environment.
-2. Install dependencies with `uv` in seconds.
-3. Automatically download the local offline LLM model (~532 MB) if missing.
+1. Detect Python. Use 64-bit Python 3.11 for Windows packaging.
+2. Install dependencies with uv or pip.
+3. Prepare Whisper base.en, Qwen 2B, the image projector and the pinned Windows runtime.
 4. Launch the local FastAPI server and open your browser to `http://127.0.0.1:8765`.
 
 *(PowerShell users can alternatively run `.\install-run.ps1`)*
@@ -131,9 +165,9 @@ ila serve            # http://127.0.0.1:8765  (dashboard, REST, /ws/captions)
 
 ILA includes a built-in offline authentication engine with role-based access control (Student vs Teacher):
 
-* **Create Teacher via CLI** (Administrator provisioned):
+* Prefer the administration portal. The CLI example below uses placeholders. Command-line passwords can appear in shell history and process listings.
   ```powershell
-  ila create-teacher --name "Dr. Rajesh Verma" --id "T-1001" --password "TeacherPass123"
+  ila create-teacher --name "<display-name>" --id "<teacher-id>" --password "<temporary-password>"
   ```
 * **Student Accounts**: Students create accounts with their name, roll number, and password. They are assigned to Class 10, Section A by default.
 * **Teacher Accounts**: Teachers sign in with their name, teacher ID, and password. New teachers are provisioned by an administrator.
@@ -157,7 +191,7 @@ ILA includes a built-in offline authentication engine with role-based access con
 * **Note generation is very slow** — use `--profile potato`, lower `ILA_LLM__N_THREADS`, or reduce
   `ILA_LLM__BUDGET_S`; the pipeline falls back to extractive notes when the budget runs out.
 
-## What is already solid
+## Implementation details
 
 | Concern | How it is handled |
 | --- | --- |
@@ -378,8 +412,8 @@ uv run --extra dev python -m pytest -q
 uv run --extra dev ruff check .
 ```
 
-The dev extra installs pytest, ruff and httpx into the project environment. Tests never download a
-model: they use fake ASR/LLM providers, synthetic audio and temporary SQLite files.
+The dev extra installs pytest, ruff and httpx. Most unit tests use a simulated
+model, synthetic audio and temporary SQLite files. See [test prerequisites](docs/contributing.md) for browser, distributed and real-model tests.
 
 ## Roadmap
 

@@ -12,7 +12,7 @@ import json
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextvars import ContextVar
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -206,6 +206,17 @@ CREATE TABLE IF NOT EXISTS lessons (
     FOREIGN KEY(class_level,subject,chapter_number) REFERENCES chapters(class_level,subject,chapter_number)
 );
 
+CREATE TABLE IF NOT EXISTS lesson_files (
+    id TEXT PRIMARY KEY, lesson_id TEXT NOT NULL REFERENCES lessons(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, mime TEXT NOT NULL, content BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS offline_quizzes (
+    version TEXT PRIMARY KEY, lesson_id TEXT NOT NULL, questions TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS offline_results (
+    student_id TEXT NOT NULL, event_id TEXT NOT NULL, version TEXT NOT NULL,
+    answers TEXT NOT NULL, score REAL NOT NULL, PRIMARY KEY(student_id,event_id)
+);
 CREATE TABLE IF NOT EXISTS lesson_activity (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     student_id TEXT NOT NULL,
@@ -837,10 +848,11 @@ class Storage:
         topic: str | None,
         state: dict[str, Any],
         quiz_id: str | None = None,
+        db: sqlite3.Connection | None = None,
     ) -> str:
         identifier = quiz_id or uuid4().hex
         now = _now()
-        with self._connection() as connection:
+        with (nullcontext(db) if db is not None else self._connection()) as connection:
             connection.execute(
                 """
                 INSERT INTO quiz_sessions
@@ -880,8 +892,9 @@ class Storage:
         state: dict[str, Any],
         completed: bool,
         score: float,
+        db: sqlite3.Connection | None = None,
     ) -> None:
-        with self._connection() as connection:
+        with (nullcontext(db) if db is not None else self._connection()) as connection:
             connection.execute(
                 """
                 UPDATE quiz_sessions
@@ -904,8 +917,9 @@ class Storage:
         response: str,
         correct: bool,
         response_ms: int | None = None,
+        db: sqlite3.Connection | None = None,
     ) -> None:
-        with self._connection() as connection:
+        with (nullcontext(db) if db is not None else self._connection()) as connection:
             connection.execute(
                 """
                 INSERT INTO quiz_attempts
@@ -968,9 +982,10 @@ class Storage:
         attempts: int,
         correct: int,
         score: float,
+        db: sqlite3.Connection | None = None,
     ) -> dict[str, Any]:
         now = _now()
-        with self._connection() as connection:
+        with (nullcontext(db) if db is not None else self._connection()) as connection:
             connection.execute(
                 """
                 INSERT INTO mastery (student_id, topic, attempts, correct, score, updated_at)
@@ -2182,12 +2197,12 @@ class Storage:
                 LEFT JOIN mastery m ON (u.id = m.student_id OR u.student_identifier = m.student_id)
                 LEFT JOIN quiz_attempts qa ON (u.id = qa.student_id OR u.student_identifier = qa.student_id)
                 WHERE u.role = 'student'
-                  AND (se.class_level = ? OR u.class_level = ?)
-                  AND (se.section = ? OR u.section = ? OR u.section IS NULL)
+                  AND COALESCE(se.class_level, u.class_level) = ?
+                  AND COALESCE(se.section, u.section, 'A') = ?
                 GROUP BY u.id
                 ORDER BY u.full_name ASC
                 """,
-                (class_level, class_level, section.strip().upper(), section.strip().upper()),
+                (class_level, section.strip().upper()),
             ).fetchall()
             return [
                 {
@@ -2586,10 +2601,11 @@ class Storage:
             FROM users u
             LEFT JOIN student_enrollments se ON u.id = se.student_id
             WHERE u.role = 'student'
-              AND (se.class_level = ? OR u.class_level = ?)
+              AND COALESCE(se.class_level, u.class_level) = ?
+              AND COALESCE(se.section, u.section) = ?
               AND u.is_active = 1
             """,
-            (class_level, class_level),
+            (class_level, section),
         ).fetchall()
 
         for s in students:
@@ -2621,45 +2637,48 @@ class Storage:
     ) -> None:
         now = _now()
         with self._connection() as conn:
-            conn.execute(
-                """
-                INSERT INTO lesson_activity (student_id, lesson_id, event_type, metadata_json, created_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (
-                    student_id,
-                    lesson_id,
-                    event_type,
-                    json.dumps(metadata or {}, ensure_ascii=False),
-                    now,
-                ),
-            )
-            # Update lesson_completions table
-            current = conn.execute(
-                "SELECT * FROM lesson_completions WHERE student_id = ? AND lesson_id = ?",
-                (student_id, lesson_id),
-            ).fetchone()
-            tr_view = 1 if event_type == "transcript_read" else (current["transcript_viewed"] if current else 0)
-            no_view = 1 if event_type == "notes_read" else (current["notes_viewed"] if current else 0)
-            comp = 1 if event_type == "marked_complete" else (current["completed"] if current else 0)
-            q_comp = 1 if event_type == "quiz_completed" else (current["quiz_completed"] if current else 0)
-            q_score = metadata.get("score") if (metadata and "score" in metadata) else (current["quiz_score"] if current else None)
+            self._write_lesson_activity(conn, student_id, lesson_id, event_type, metadata, now)
 
-            conn.execute(
-                """
-                INSERT INTO lesson_completions
-                    (student_id, lesson_id, completed, transcript_viewed, notes_viewed, quiz_completed, quiz_score, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(student_id, lesson_id) DO UPDATE SET
-                    completed = MAX(lesson_completions.completed, excluded.completed),
-                    transcript_viewed = MAX(lesson_completions.transcript_viewed, excluded.transcript_viewed),
-                    notes_viewed = MAX(lesson_completions.notes_viewed, excluded.notes_viewed),
-                    quiz_completed = MAX(lesson_completions.quiz_completed, excluded.quiz_completed),
-                    quiz_score = COALESCE(excluded.quiz_score, lesson_completions.quiz_score),
-                    updated_at = excluded.updated_at
-                """,
-                (student_id, lesson_id, comp, tr_view, no_view, q_comp, q_score, now),
-            )
+    def _write_lesson_activity(self, conn, student_id, lesson_id, event_type, metadata, now):
+        conn.execute(
+            """
+            INSERT INTO lesson_activity (student_id, lesson_id, event_type, metadata_json, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                student_id,
+                lesson_id,
+                event_type,
+                json.dumps(metadata or {}, ensure_ascii=False),
+                now,
+            ),
+        )
+        # Update lesson_completions table
+        current = conn.execute(
+            "SELECT * FROM lesson_completions WHERE student_id = ? AND lesson_id = ?",
+            (student_id, lesson_id),
+        ).fetchone()
+        tr_view = 1 if event_type == "transcript_read" else (current["transcript_viewed"] if current else 0)
+        no_view = 1 if event_type == "notes_read" else (current["notes_viewed"] if current else 0)
+        comp = 1 if event_type == "marked_complete" else (current["completed"] if current else 0)
+        q_comp = 1 if event_type == "quiz_completed" else (current["quiz_completed"] if current else 0)
+        q_score = metadata.get("score") if (metadata and "score" in metadata) else (current["quiz_score"] if current else None)
+
+        conn.execute(
+            """
+            INSERT INTO lesson_completions
+                (student_id, lesson_id, completed, transcript_viewed, notes_viewed, quiz_completed, quiz_score, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(student_id, lesson_id) DO UPDATE SET
+                completed = MAX(lesson_completions.completed, excluded.completed),
+                transcript_viewed = MAX(lesson_completions.transcript_viewed, excluded.transcript_viewed),
+                notes_viewed = MAX(lesson_completions.notes_viewed, excluded.notes_viewed),
+                quiz_completed = MAX(lesson_completions.quiz_completed, excluded.quiz_completed),
+                quiz_score = COALESCE(excluded.quiz_score, lesson_completions.quiz_score),
+                updated_at = excluded.updated_at
+            """,
+            (student_id, lesson_id, comp, tr_view, no_view, q_comp, q_score, now),
+        )
 
     def get_lesson_completion(self, student_id: str, lesson_id: str) -> dict[str, Any]:
         with self._connection() as conn:
@@ -2718,11 +2737,11 @@ class Storage:
                 FROM lessons l
                 LEFT JOIN users u ON l.teacher_id = u.id
                 LEFT JOIN lesson_completions lc ON l.id = lc.lesson_id AND lc.student_id = ?
-                WHERE l.class_level = ?
+                WHERE l.class_level = ? AND l.section = ?
                   AND (l.status = 'published' OR (l.status = 'student_private' AND l.teacher_id = ?))
                 ORDER BY l.teaching_date DESC, l.chapter_number ASC
                 """,
-                (student_id, class_level, student_id),
+                (student_id, class_level, section, student_id),
             ).fetchall()
 
             published_faqs = self.list_faqs(student_id)
@@ -2805,9 +2824,15 @@ class Storage:
                 WHERE e.student_id=? ORDER BY a.subject,u.full_name
             """, (student_id,))]
 
-    def submit_doubt(self, student_id, teacher_id, subject, chapter_number, question):
+    def submit_doubt(self, student_id, teacher_id, subject, chapter_number, question, event_id=None):
         with self._connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            if event_id:
+                existing = conn.execute("SELECT student_id,teacher_id,subject,chapter_number,question FROM student_doubts WHERE id=?", (event_id,)).fetchone()
+                if existing:
+                    if tuple(existing) != (student_id, teacher_id, subject, chapter_number, question):
+                        raise ValueError("Conflicting doubt identifier")
+                    return event_id
             scope = conn.execute("""
                 SELECT e.class_level, e.section FROM student_enrollments e
                 JOIN teacher_class_assignments a USING(class_level, section)
@@ -2820,7 +2845,7 @@ class Storage:
             chapter = next((c for c in chapters if c["chapter_number"] == chapter_number), None)
             if not chapter:
                 raise ValueError("Choose a chapter from this subject.")
-            doubt_id = uuid4().hex
+            doubt_id = event_id or uuid4().hex
             conn.execute("""INSERT INTO student_doubts
                 (id,student_id,teacher_id,class_level,section,subject,chapter_number,chapter,question)
                 VALUES (?,?,?,?,?,?,?,?,?)""",
@@ -3000,7 +3025,11 @@ class Storage:
     # ---------------------------------------------------------------- notifications
     def get_user_notifications(self, user_id: str, unread_only: bool = False) -> list[dict[str, Any]]:
         with self._connection() as conn:
-            query = "SELECT * FROM notifications WHERE user_id = ?"
+            query = """SELECT * FROM notifications n WHERE n.user_id = ?
+                AND (COALESCE(n.link, '') NOT LIKE '/student/subjects?lesson=%'
+                     OR EXISTS (SELECT 1 FROM lessons l JOIN users u ON u.id=n.user_id
+                         WHERE n.link='/student/subjects?lesson=' || l.id
+                           AND u.class_level=l.class_level AND u.section=l.section))"""
             params: list[Any] = [user_id]
             if unread_only:
                 query += " AND is_read = 0"

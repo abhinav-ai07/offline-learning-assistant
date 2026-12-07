@@ -197,7 +197,7 @@ export function StudentActivity({ user }: StudentActivityProps) {
                           : ev.event_type === "marked_complete"
                           ? "Marked Complete"
                           : ev.event_type === "quiz_completed"
-                          ? "Quiz Completed"
+                          ? (typeof ev.metadata?.score === "number" ? `Quiz completed ${Math.round(ev.metadata.score * 100)}%` : "Quiz Completed")
                           : ev.event_type}
                       </span>
                     </td>

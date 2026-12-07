@@ -14,3 +14,7 @@ createRoot(container).render(
   </StrictMode>,
 );
 import "./academic.css";
+
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(console.error);
+}

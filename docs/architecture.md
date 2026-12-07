@@ -347,14 +347,12 @@ local Vite origin is unchanged.
 Instrumentation already available: every run prints utterances, audio seconds, wall time and
 realtime factor; `--out` writes JSONL with per-event latency and confidence.
 
-## Offline guarantees
+## Offline storage and trust boundaries
 
-* Models are downloaded once into `ILA_HOME/models` and loaded with `local_files_only` when set.
-* The notes model is a single GGUF file in `ILA_HOME/models/llm`; `ila download-llm` is the only
-  code path that can touch the network.
-* No telemetry, no remote calls at runtime; `faster-whisper` uses only local CTranslate2 inference
-  and `llama.cpp` uses only local CPU inference.
-* Retrieval uses only the standard library (BM25 + hashed embeddings); there is no FAISS index, no
-  MiniLM download and no scikit-learn model to provision.
-* Persistence is a single SQLite file under `ILA_DATA_DIR`; no database service is installed or run.
-* The server binds to `127.0.0.1` by default and only allows the local Vite origin.
+The school launcher serves a single HTTPS origin. FastAPI reads the production files in `dashboard/dist`, authenticates portal users and scopes lesson access. The school owns account and assignment data in `data/ila.sqlite3`. Issuing the first device enrollment initializes the adjacent `exchange.sqlite3`. Keep both databases and lesson files together during backup.
+
+The student service worker caches the application shell. `dashboard/src/offline.ts` stores selected bundles, attachments and pending events in IndexedDB. The server grades a fixed attempt against its downloaded quiz version. The browser does not host the inference engines.
+
+An installed device runs its own loopback API, model files and private databases. `device_routes.py` handles local study. `device.py` polls the school over HTTPS. `exchange.py` checks credentials and assignment scope. The school receives selected activity and device-scored results. A device can continue local work during an outage. Revocation blocks subsequent exchange requests but cannot erase an offline copy.
+
+Provision Whisper and Qwen before disconnecting. Model setup needs network access or verified local files. See [offline workflows](offline.md) for recovery and [device installation](distributed-devices.md) for storage and update details.

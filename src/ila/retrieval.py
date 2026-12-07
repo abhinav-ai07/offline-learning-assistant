@@ -692,6 +692,13 @@ class AnswerEngine:
                     strict_chapter=True,
                 )
 
+        # The installed offline catalogue may be the only source for a chapter overview.
+        if not retrieved and search_query != question and self.min_score <= 0.3:
+            retrieved = self.knowledge.search(
+                search_query, top_k=self.top_k, min_score=self.min_score,
+                chapter=chapter, strict_chapter=True,
+            )
+
         if not retrieved and self.min_score <= 0.3 and use_llm and self.llm is not None:
             broad = self._ask_broad_subject(question, chapter=chapter, started=started)
             if broad is not None:

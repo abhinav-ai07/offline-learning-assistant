@@ -1,3 +1,5 @@
+import renderMathInElement from "katex/contrib/auto-render";
+import "katex/dist/katex.min.css";
 import { useEffect, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -18,34 +20,11 @@ export function MathMarkdown({ children, className = "markdown-body" }: MathMark
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    let attempts = 0;
-
-    const tryRender = () => {
-      if (cancelled || !containerRef.current) return;
-      const renderMath = (window as any).renderMathInElement;
-      if (typeof renderMath === "function") {
-        try {
-          renderMath(containerRef.current, {
-            delimiters: KATEX_DELIMITERS,
-            ignoredTags: ["script", "noscript", "style", "textarea", "pre", "code"],
-            throwOnError: false,
-          });
-        } catch {
-          // Fallback cleanly to plain text if KaTeX encounters malformed expression
-        }
-        return;
-      }
-      if (attempts < 15) {
-        attempts += 1;
-        window.setTimeout(tryRender, 120);
-      }
-    };
-
-    tryRender();
-    return () => {
-      cancelled = true;
-    };
+    if (containerRef.current) renderMathInElement(containerRef.current, {
+      delimiters: KATEX_DELIMITERS,
+      ignoredTags: ["script", "noscript", "style", "textarea", "pre", "code"],
+      throwOnError: false,
+    });
   }, [children]);
 
   return (

@@ -1,5 +1,4 @@
 import { useEffect } from "react";
-import { getStoredToken } from "./api";
 
 export interface RealtimeEvent {
   type: string;
@@ -26,9 +25,7 @@ export function useRealtimeConnection(enabled: boolean): void {
     const connect = () => {
       if (closedByCleanup) return;
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const token = getStoredToken();
-      const query = token ? `?token=${encodeURIComponent(token)}` : "";
-      const url = `${protocol}//${window.location.host}/ws/events${query}`;
+      const url = `${protocol}//${window.location.host}/ws/events`;
 
       socket = new WebSocket(url);
       socket.onopen = () => {

@@ -619,6 +619,8 @@ def build_question_bank(
     knowledge: KnowledgeBase,
     *,
     max_questions: int = 1000,
+    chapters: set[int] | None = None,
+    include_lecture: bool = True,
 ) -> list[QuizQuestion]:
     """Build a mixed, deterministic question pool from grounded passages & NCERT bank.
 
@@ -651,6 +653,11 @@ def build_question_bank(
     # De-duplicate by id while preserving lecture-first + chapter difficulty order.
     unique: dict[str, QuizQuestion] = {}
     for question in bank:
+        if question.source == "lecture":
+            if not include_lecture:
+                continue
+        elif chapters is not None and question.chapter_number not in chapters:
+            continue
         unique.setdefault(question.id, question)
     return list(unique.values())[:max_questions]
 

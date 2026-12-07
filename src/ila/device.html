@@ -1,0 +1,52 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ILA · Device workspace</title>
+<style>
+*{box-sizing:border-box}body{font:16px/1.55 system-ui,sans-serif;color:#18332c;background:#f5f7f3;margin:auto;max-width:900px;padding:1.5rem}
+section,form,article{background:white;border:1px solid #cedbd3;padding:1rem 1.3rem;border-radius:10px;margin:1rem 0}
+input,select,textarea,button{font:inherit;padding:.45rem;border:1px solid #81968b;border-radius:5px;max-width:100%}
+label{display:inline-grid;gap:.25rem;margin:.25rem}textarea{width:100%;min-height:9rem}button{cursor:pointer;background:#e8f1eb;margin:.25rem}
+button:focus-visible,a:focus-visible{outline:3px solid #237366}pre{white-space:pre-wrap}small{color:#435d50}h1,h2,h3{line-height:1.2}#status{position:sticky;bottom:0;background:#193f34;color:white;padding:.5rem}a{color:#155c49}
+</style><h1>ILA device workspace</h1><a href="/">School dashboard</a>
+<form id="login"><h2>Local sign-in</h2><label>School ID<input name="identifier" required></label><label>Password<input name="password" type="password" required></label><button>Sign in</button></form>
+<main hidden><button id="logout">Sign out</button><section><h2>Study desk</h2>
+<label>Subject<select id="subject"><option>science</option><option>maths</option></select></label><label>Chapter<input type="number" id="chapter" min="1" value="1"></label>
+<label>Quiz format<select id="format"><option value="mcq">Multiple choice</option><option value="short">Short answer</option></select></label><label>Class<input type="number" id="level" min="8" max="10"></label><label>Section<input id="section" size="4"></label>
+<p><label>Title or question<input id="title" maxlength="180" size="50"></label></p><label for="body">Notes or supporting material</label><textarea id="body"></textarea>
+<div id="actions"></div><label>Recording<input type="file" id="audio" accept="audio/*"></label><label>Photographs<input type="file" id="images" accept="image/*" multiple></label>
+<button id="makeNotes">Generate notes from files</button><pre id="answer"></pre></section>
+<h2>Library and learning history</h2><button id="refresh">Refresh</button><div id="library"></div></main>
+<p role="status" id="status">Checking local session…</p>
+<script>
+const el=id=>document.getElementById(id),main=document.querySelector('main')
+let editing=null,reply=null,role=null
+async function api(url,data){
+ const options=data===undefined?{}:{method:'POST',body:data instanceof FormData?data:JSON.stringify(data),headers:data instanceof FormData?{}:{'Content-Type':'application/json'}}
+ const r=await fetch(url,options);if(!r.ok){const e=await r.json().catch(()=>({}));throw Error(typeof e.detail==='string'?e.detail:'Request failed ('+r.status+')')}return r.json()
+}
+async function run(fn){try{el('status').textContent='Working…';await fn();el('status').textContent='Ready'}catch(e){el('status').textContent=e.message}}
+function button(box,label,fn){const b=document.createElement('button');b.textContent=label;b.onclick=()=>run(async()=>{b.disabled=true;try{await fn()}finally{b.disabled=false}});box.append(b)}
+function line(box,tag,text){const x=document.createElement(tag);x.textContent=text;box.append(x);return x}
+function material(){return {format:el('format').value,title:el('title').value.trim(),body:el('body').value.trim()||'Use the selected chapter.',subject:el('subject').value,chapter:+el('chapter').value,level:+el('level').value,section:el('section').value}}
+async function save(kind){const m=material();if(!el('body').value.trim())throw Error('Enter some text first')
+ if(kind==='note'&&editing){m.parent=editing.id;m.previous=editing.created}if(kind==='reply'){if(!reply)throw Error('Choose a doubt below');Object.assign(m,{parent:reply.id,level:reply.meta.level,section:reply.meta.section,subject:reply.meta.subject})}
+ await api('/api/device/save/'+kind,m);editing=reply=null;await load()}
+function controls(){const box=el('actions');box.replaceChildren()
+ button(box,'New draft',()=>{editing=reply=null;el('title').value=el('body').value=''})
+ button(box,'Save private draft',()=>save('note'));button(box,'Ask ILA',async()=>{el('answer').textContent=(await api('/api/device/ai/ask',material())).body})
+ button(box,'Generate chapter quiz',async()=>{await api('/api/device/ai/quiz',material());await load()})
+ for(const k of role==='teacher'?['lesson','faq','reply']:['doubt'])button(box,'Queue '+k,()=>save(k))
+}
+async function load(){const d=await api('/api/device/library');el('login').hidden=true;main.hidden=false;if(!role){el('level').value=d.level;el('section').value=d.section}role=d.role;controls()
+ const box=el('library');box.replaceChildren();for(const r of d.items){const a=document.createElement('article');box.append(a)
+ line(a,'h3',r.title);line(a,'small',[r.kind,r.status,new Date(r.created).toLocaleString(),r.meta.author_name||r.meta.author||''].filter(Boolean).join(' · '))
+ if(r.kind==='quiz'){const fields=[];const receipt=crypto.randomUUID();for(const q of JSON.parse(r.body)){line(a,'p',q.question);if(!q.choices.length){const input=document.createElement('input');a.append(input);fields.push(input);continue}const s=document.createElement('select');a.append(s);s.add(new Option('Choose an answer',''));q.choices.forEach((v,i)=>s.add(new Option(v,i)));fields.push(s)}
+ button(a,'Submit attempt',async()=>{if(fields.some(s=>s.value===''))throw Error('Answer every question');el('answer').textContent=(await api('/api/device/quiz/'+r.id+'/attempt?attempt_id='+receipt,fields.map(s=>s.tagName==='SELECT'?+s.value:s.value))).body;await load()})}
+ else{line(a,'pre',r.body);if(r.kind==='note'||role==='teacher'&&r.kind==='doubt')button(a,r.kind==='note'?'Edit draft':'Prepare reply',()=>{editing=r.kind==='note'?r:null;reply=editing?null:r;el('title').value=r.title;el('body').value=editing?r.body:'';el('body').focus()})}}
+}
+el('login').onsubmit=e=>{e.preventDefault();run(async()=>{await api('/api/auth/login',Object.fromEntries(new FormData(e.target)));e.target.reset();await load()})}
+el('refresh').onclick=()=>run(load);el('logout').onclick=()=>run(async()=>{await fetch('/api/auth/logout',{method:'POST'});location.reload()})
+el('makeNotes').onclick=()=>run(async()=>{const data=new FormData();data.append('title',el('title').value||'Study notes');data.append('subject',el('subject').value)
+ if(el('audio').files[0])data.append('audio',el('audio').files[0]);for(const f of el('images').files){const img=await createImageBitmap(f);const scale=Math.min(1,1600/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.width*scale));c.height=Math.max(1,Math.round(img.height*scale));c.getContext('2d').drawImage(img,0,0,c.width,c.height);img.close();data.append('images',await new Promise(ok=>c.toBlob(ok,'image/png')),'photo.png')}
+ el('answer').textContent=(await api('/api/device/notes',data)).body;await load()})
+load().then(()=>el('status').textContent='Ready').catch(e=>el('status').textContent=e.message)
+</script></html>
