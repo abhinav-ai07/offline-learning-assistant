@@ -167,7 +167,7 @@ ILA includes a built-in offline authentication engine with role-based access con
 
 * Prefer the administration portal. The CLI example below uses placeholders. Command-line passwords can appear in shell history and process listings.
   ```powershell
-  ila create-teacher --name "<display-name>" --id "<teacher-id>" --password "<temporary-password>"
+  ila create-teacher --name "<display-name>" --id "<teacher-id>" --password "YOUR_TEMPORARY_PASSWORD"
   ```
 * **Student Accounts**: Students create accounts with their name, roll number, and password. They are assigned to Class 10, Section A by default.
 * **Teacher Accounts**: Teachers sign in with their name, teacher ID, and password. New teachers are provisioned by an administrator.
