@@ -812,6 +812,13 @@ def _resolve_note_english_lines(
         return lines
 
     # Resolve via configured LLM provider (reusing llama-server.exe when available).
+    # For long non-English lectures, sample up to 28 representative lines across the lecture
+    # so English note generation finishes in 1-2 LLM calls instead of translating 100+ segments.
+    target_lines = list(lines)
+    if len(target_lines) > 28:
+        indices = sorted({int(i * (len(target_lines) - 1) / 27) for i in range(28)})
+        target_lines = [target_lines[i] for i in indices]
+
     resolved = profile or settings.llm.profile
     if resolved == "auto" and settings.llm.profile != "auto":
         resolved = settings.llm.profile
@@ -821,9 +828,9 @@ def _resolve_note_english_lines(
             session_fn = getattr(provider, "session", None)
             ctx = session_fn() if callable(session_fn) else contextlib.nullcontext()
             with NOTES_LOCK, ctx:
-                return translate_lines_to_english(lines, provider.complete, source_language=lang)
+                return translate_lines_to_english(target_lines, provider.complete, source_language=lang)
 
-    return lines
+    return target_lines
 
 
 def _generate_notes_sync(

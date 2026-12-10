@@ -139,8 +139,8 @@ class LlmSettings(BaseModel):
     #: Wall-clock budget for all LLM calls on one lecture. The remaining chunks
     #: fall back to extractive notes instead of making the user wait.
     budget_s: float = 90.0
-    #: Transcript characters sent per call; raise it on stronger machines.
-    chunk_chars: int = 2200
+    #: Transcript characters sent per call; fits ~28 selected sentences cleanly in one call.
+    chunk_chars: int = 3400
     #: Refuse to load a model file smaller than this (catches broken downloads).
     min_model_bytes: int = 20_000_000
 

@@ -55,7 +55,7 @@ def translate_lines_to_english(
     complete_fn: Any,
     *,
     source_language: str | None = None,
-    chunk_chars: int = 1600,
+    chunk_chars: int = 3000,
 ) -> list[TranscriptLine]:
     """Translate Hindi/Kannada transcript lines into clean academic English preserving timestamps."""
     if not lines:
