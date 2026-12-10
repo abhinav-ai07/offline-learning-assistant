@@ -103,8 +103,8 @@ class AsrSettings(BaseModel):
     device: Literal["auto", "cpu", "cuda"] = "cpu"
     compute_type: str = "int8"
     cpu_threads: int = 0
-    beam_size: int = 5
-    batch_size: int = 8
+    beam_size: int = 1
+    batch_size: int = 32
     #: ``None`` lets Whisper auto-detect the language (slower, multilingual).
     language: str | None = "en"
     #: Drop segments that are both likely non-speech and low confidence.

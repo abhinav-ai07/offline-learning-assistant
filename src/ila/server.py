@@ -909,10 +909,15 @@ def _transcribe_audio_lines(
                 TranscriptLine(text=text, start=start, end=end)
                 for text, start, end in raw_segments
             ]
-            if (
+            native_chars = sum(len(l.text.strip()) for l in lines)
+            # Speed: only run the expensive translate fallback when native output looks collapsed.
+            # This avoids doubling transcription time for normal Kannada/Hindi audio on low-end CPUs.
+            should_try_translate = (
                 ("turbo" not in str(asr.info.model).lower())
                 and (lang in ("hi", "kn") or (lang is None and contains_non_english_script(" ".join(l.text for l in lines))))
-            ):
+                and (not lines or native_chars < 40)
+            )
+            if should_try_translate:
                 try:
                     raw_en, _ = batched_fn(
                         path,
@@ -928,7 +933,6 @@ def _transcribe_audio_lines(
                     logger.debug("whisper speech-to-english translate failed; will fall back to LLM", exc_info=True)
                 # Whisper base can drop code-switched Hinglish/Kannada segments after filtering Urdu/loops;
                 # promote the cleaner English translate stream whenever native output collapsed.
-                native_chars = sum(len(l.text.strip()) for l in lines)
                 english_chars = sum(len(l.text.strip()) for l in english_lines)
                 if english_lines and (not lines or native_chars < 0.45 * english_chars):
                     lines = list(english_lines)

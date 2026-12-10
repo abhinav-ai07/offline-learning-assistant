@@ -147,9 +147,16 @@ class FasterWhisperProvider:
                 compute_type=compute_type,
             )
 
+        hint = "Run `ila download-model <name>` while online, or check ILA_ASR__MODEL."
+        if settings.local_files_only and not asr_model_cached(settings.model, model_dir):
+            hint = (
+                f"Model {settings.model!r} is not cached in {model_dir}. "
+                "Download it once while online with `ila download-model "
+                f"{settings.model}` (use `base`/`small` for Kannada/Hindi on low-end PCs), "
+                "or set ILA_ASR__LOCAL_FILES_ONLY=false for first download."
+            )
         raise RuntimeError(
-            f"Could not load Whisper model {settings.model!r}. "
-            "Run `ila download-model <name>` while online, or check ILA_ASR__MODEL."
+            f"Could not load Whisper model {settings.model!r}. {hint}"
         ) from last_error
 
     @property
@@ -176,11 +183,14 @@ class FasterWhisperProvider:
         cr_limit = 2.85 if is_indic else 2.25
         ngram_block = 0 if is_indic else 4
         rep_penalty = 1.10 if is_indic else 1.15
+        beam = settings.beam_size
+        if self._info.device == "cpu":
+            beam = min(beam, 2)
         segments, info = self._model.transcribe(
             samples,
             language=target_lang,
             task=task,
-            beam_size=settings.beam_size,
+            beam_size=beam,
             repetition_penalty=rep_penalty,
             no_repeat_ngram_size=ngram_block,
             compression_ratio_threshold=cr_limit,
@@ -310,25 +320,33 @@ class FasterWhisperProvider:
         # disabling BPE n-gram blocking prevents truncating valid Indic words mid-phrase.
         ngram_block = 0 if is_indic else 4
         rep_penalty = 1.10 if is_indic else 1.15
-        model_lower = str(self._settings.model).lower()
-        # Greedy decoding on large-v3-turbo / medium cuts CPU latency ~2.5x with negligible WER change.
-        batched_beam = 1 if any(k in model_lower for k in ("turbo", "large", "medium")) else min(settings.beam_size, 2)
-        # Multi-byte Indic scripts take ~3 BPE tokens/char; 18s keeps chunks comfortably below 448 tokens.
-        chunk_s = 18 if is_indic else 24
+        # Greedy decoding is the biggest single speed win on CPU (especially low-end i3).
+        # Quality loss is small for lecture/audio-note speech; users can raise beam via config.
+        if self._info.device == "cpu":
+            batched_beam = 1 if settings.beam_size <= 1 else min(settings.beam_size, 2)
+        else:
+            batched_beam = 1 if settings.beam_size <= 1 else min(settings.beam_size, 5)
+        # Multi-byte Indic scripts can use more BPE tokens; keep chunks moderate for safety.
+        # English can use Whisper's native 30s window to reduce per-chunk overhead.
+        chunk_s = 24 if is_indic else 30
+        effective_batch = max(1, batch_size)
+        # On CPU, larger batches improve CTranslate2 throughput up to memory limits.
+        if self._info.device == "cpu":
+            effective_batch = max(effective_batch, 32)
         segments, _ = self._batched.transcribe(
             samples,
             language=target_lang,
             task=task,
             beam_size=batched_beam,
-            batch_size=max(1, batch_size),
+            batch_size=effective_batch,
             chunk_length=chunk_s,
             repetition_penalty=rep_penalty,
             no_repeat_ngram_size=ngram_block,
             compression_ratio_threshold=cr_limit,
             vad_filter=True,
             vad_parameters={
-                "min_silence_duration_ms": 250,
-                "speech_pad_ms": 150,
+                "min_silence_duration_ms": 400,
+                "speech_pad_ms": 100,
                 "max_speech_duration_s": chunk_s,
             },
             without_timestamps=False,
