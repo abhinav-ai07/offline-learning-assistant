@@ -70,7 +70,7 @@ from pydantic import BaseModel, Field
 
 from ila import __version__, hardware
 from ila.asr import AsrProvider, create_asr
-from ila.asr.faster_whisper import resolve_asr_model
+from ila.asr.faster_whisper import asr_model_cached, resolve_asr_model
 from ila.audio import FileSource, QueueAudioSource, build_source, list_input_devices
 from ila.auth import (
     compute_expiration,
@@ -788,8 +788,7 @@ def _asr_settings_for_language(settings: Settings, language: str | None) -> Sett
     copy.asr.language = lang
     copy.asr.model = resolve_asr_model(copy.asr.model, lang, copy.asr.model_dir)
     if lang in ("hi", "kn") or lang is None:
-        model_dir = Path(copy.asr.model_dir).expanduser()
-        if not (model_dir / f"models--Systran--faster-whisper-{copy.asr.model}").is_dir():
+        if not asr_model_cached(copy.asr.model, copy.asr.model_dir):
             copy.asr.local_files_only = False
     return copy
 
@@ -812,20 +811,17 @@ def _resolve_note_english_lines(
     if not needs_translation:
         return lines
 
-    # If the model uses balanced (Qwen3.5-2B via classroom.py), translate right inside balanced or local LLM
+    # Resolve via configured LLM provider (reusing llama-server.exe when available).
     resolved = profile or settings.llm.profile
     if resolved == "auto" and settings.llm.profile != "auto":
         resolved = settings.llm.profile
-    if settings.llm.enabled and resolved in {"balanced", "auto"} and not settings.llm.model_path:
-        from ila.classroom import local_model
-
-        with NOTES_LOCK, local_model(Path(settings.llm.model_dir), False) as complete:
-            return translate_lines_to_english(lines, complete, source_language=lang)
-
     if settings.llm.enabled:
         provider = LLM_REGISTRY.get(settings, profile=resolved)
         if getattr(provider, "available", False):
-            return translate_lines_to_english(lines, provider.complete, source_language=lang)
+            session_fn = getattr(provider, "session", None)
+            ctx = session_fn() if callable(session_fn) else contextlib.nullcontext()
+            with NOTES_LOCK, ctx:
+                return translate_lines_to_english(lines, provider.complete, source_language=lang)
 
     return lines
 
@@ -906,7 +902,10 @@ def _transcribe_audio_lines(
                 TranscriptLine(text=text, start=start, end=end)
                 for text, start, end in raw_segments
             ]
-            if lang in ("hi", "kn") or (lang is None and contains_non_english_script(" ".join(l.text for l in lines))):
+            if (
+                ("turbo" not in str(asr.info.model).lower())
+                and (lang in ("hi", "kn") or (lang is None and contains_non_english_script(" ".join(l.text for l in lines))))
+            ):
                 try:
                     raw_en, _ = batched_fn(
                         path,

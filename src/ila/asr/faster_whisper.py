@@ -22,6 +22,25 @@ MULTILINGUAL_LANGUAGES = frozenset({"hi", "kn"})
 SUPPORTED_LANGUAGES = frozenset({"en", "hi", "kn"})
 
 
+_MODEL_CACHE_DIRS = {
+    "large-v3-turbo": "models--mobiuslabsgmbh--faster-whisper-large-v3-turbo",
+    "turbo": "models--mobiuslabsgmbh--faster-whisper-large-v3-turbo",
+    "large-v3": "models--Systran--faster-whisper-large-v3",
+    "large": "models--Systran--faster-whisper-large-v3",
+    "medium": "models--Systran--faster-whisper-medium",
+    "small": "models--Systran--faster-whisper-small",
+    "base": "models--Systran--faster-whisper-base",
+    "base.en": "models--Systran--faster-whisper-base.en",
+}
+
+
+def asr_model_cached(model_name: str, model_dir: str | Path) -> bool:
+    """Return True if a faster-whisper checkpoint folder exists under ``model_dir``."""
+    root = Path(model_dir).expanduser()
+    folder = _MODEL_CACHE_DIRS.get(model_name, f"models--Systran--faster-whisper-{model_name}")
+    return (root / folder).is_dir()
+
+
 def resolve_asr_model(configured_model: str, language: str | None, model_dir: str | Path | None = None) -> str:
     """Choose a multilingual Whisper checkpoint automatically when non-English speech is requested."""
     normalized = (configured_model or "base.en").strip()
@@ -32,11 +51,11 @@ def resolve_asr_model(configured_model: str, language: str | None, model_dir: st
         # English-only ".en" models cannot output Devanagari (Hindi) or Kannada scripts.
         candidate = normalized[:-3] if normalized.endswith(".en") else normalized
         if model_dir is not None:
-            root = Path(model_dir).expanduser()
-            small_dir = root / "models--Systran--faster-whisper-small"
-            cand_dir = root / f"models--Systran--faster-whisper-{candidate}"
-            if small_dir.is_dir() and not cand_dir.is_dir():
-                return "small"
+            for name in ("large-v3-turbo", "large-v3", "medium", "small"):
+                if asr_model_cached(name, model_dir):
+                    return name
+            if asr_model_cached(candidate, model_dir):
+                return candidate
         return candidate or "base"
     return normalized
 
@@ -148,14 +167,20 @@ class FasterWhisperProvider:
         if samples.size == 0:
             return TranscriptResult(text="")
 
+        target_lang = language if language is not None else settings.language
+        filter_lang = "en" if task == "translate" else target_lang
+        is_indic = (filter_lang or "") in MULTILINGUAL_LANGUAGES
+        cr_limit = 2.85 if is_indic else 2.25
+        ngram_block = 0 if is_indic else 4
+        rep_penalty = 1.10 if is_indic else 1.15
         segments, info = self._model.transcribe(
             samples,
-            language=language if language is not None else settings.language,
+            language=target_lang,
             task=task,
             beam_size=settings.beam_size,
-            repetition_penalty=1.18,
-            no_repeat_ngram_size=4,
-            compression_ratio_threshold=2.2,
+            repetition_penalty=rep_penalty,
+            no_repeat_ngram_size=ngram_block,
+            compression_ratio_threshold=cr_limit,
             initial_prompt=initial_prompt or None,
             condition_on_previous_text=False,
             vad_filter=False,  # segmentation already happened upstream
@@ -163,14 +188,13 @@ class FasterWhisperProvider:
             word_timestamps=False,
         )
 
-        target_lang = language if language is not None else settings.language
         texts: list[str] = []
         logprobs: list[float] = []
         no_speech: list[float] = []
         for segment in segments:
             text = clean_asr_segment(
                 segment.text,
-                language="en" if task == "translate" else target_lang,
+                language=filter_lang,
                 compression_ratio=float(getattr(segment, "compression_ratio", 0.0)),
             )
             if text:
@@ -211,14 +235,19 @@ class FasterWhisperProvider:
 
         beam = min(settings.beam_size, 3) if final else 1
         target_lang = language if language is not None else settings.language
+        filter_lang = "en" if task == "translate" else target_lang
+        is_indic = (filter_lang or "") in MULTILINGUAL_LANGUAGES
+        cr_limit = 2.85 if is_indic else 2.25
+        ngram_block = 0 if is_indic else 4
+        rep_penalty = 1.10 if is_indic else 1.15
         segments, info = self._model.transcribe(
             samples,
             language=target_lang,
             task=task,
             beam_size=beam,
-            repetition_penalty=1.18,
-            no_repeat_ngram_size=4,
-            compression_ratio_threshold=2.2,
+            repetition_penalty=rep_penalty,
+            no_repeat_ngram_size=ngram_block,
+            compression_ratio_threshold=cr_limit,
             initial_prompt=initial_prompt or None,
             condition_on_previous_text=False,
             vad_filter=True,
@@ -233,7 +262,7 @@ class FasterWhisperProvider:
         for segment in segments:
             text = clean_asr_segment(
                 segment.text,
-                language="en" if task == "translate" else target_lang,
+                language=filter_lang,
                 compression_ratio=float(getattr(segment, "compression_ratio", 0.0)),
             )
             if text:
@@ -271,20 +300,28 @@ class FasterWhisperProvider:
 
         settings = self._settings
         target_lang = language if language is not None else settings.language
+        filter_lang = "en" if task == "translate" else target_lang
+        is_indic = (filter_lang or "") in MULTILINGUAL_LANGUAGES
+        cr_limit = 2.85 if is_indic else 2.25
+        # UTF-8 multi-byte Devanagari/Kannada syllables span multiple BPE tokens;
+        # disabling BPE n-gram blocking prevents truncating valid Indic words mid-phrase.
+        ngram_block = 0 if is_indic else 4
+        rep_penalty = 1.10 if is_indic else 1.15
         segments, _ = self._batched.transcribe(
             samples,
             language=target_lang,
             task=task,
             beam_size=settings.beam_size,
             batch_size=max(1, batch_size),
-            repetition_penalty=1.18,
-            no_repeat_ngram_size=4,
-            compression_ratio_threshold=2.2,
+            chunk_length=15,
+            repetition_penalty=rep_penalty,
+            no_repeat_ngram_size=ngram_block,
+            compression_ratio_threshold=cr_limit,
             vad_filter=True,
             vad_parameters={
                 "min_silence_duration_ms": 250,
                 "speech_pad_ms": 150,
-                "max_speech_duration_s": 12,
+                "max_speech_duration_s": 15,
             },
             without_timestamps=False,
             word_timestamps=False,
@@ -294,7 +331,6 @@ class FasterWhisperProvider:
         )
 
         lines: list[tuple[str, float, float]] = []
-        filter_lang = "en" if task == "translate" else target_lang
         for segment in segments:
             no_speech = float(getattr(segment, "no_speech_prob", 0.0))
             avg_logprob = float(getattr(segment, "avg_logprob", 0.0))

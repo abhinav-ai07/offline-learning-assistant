@@ -18,14 +18,20 @@ _ARTEFACT_RANGES = (
     (0x2580, 0x259F),  # block elements
 )
 
-# Whisper base frequently hallucinates Perso-Arabic or East Asian characters on noisy speech.
+# Whisper small/base models hallucinate Perso-Arabic, Hebrew, Cyrillic, Tamil, Telugu, East Asian, or box glyphs on noisy audio.
 _OFF_SCRIPT_CHARS = re.compile(
-    r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF"
+    r"[\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF"
+    r"\u0B80-\u0BFF\u0C00-\u0C7F\u0D00-\u0D7F"
     r"\u3040-\u30FF\u31F0-\u31FF\u4E00-\u9FFF\uAC00-\uD7AF]"
 )
-_CHAR_RUN_RE = re.compile(r"(.)\1{5,}")
-_PHRASE_LOOP_RE = re.compile(r"(.{2,40}?)(?:(?:[\s,\-]+|\s+(?:and|or)\s+)+\1){3,}", re.IGNORECASE)
-_HYPHEN_LOOP_RE = re.compile(r"(?:\b[a-zA-Z0-9]{1,3}-){5,}[a-zA-Z0-9]{0,3}")
+_CHAR_RUN_RE = re.compile(r"(.)\1{4,}")
+_PAIR_RUN_RE = re.compile(r"(?:([0-9x,\-/]{2,6}?)\1{2,}|([a-zA-Z0-9,\-]{2,6}?)\2{3,})", re.IGNORECASE)
+_PHRASE_LOOP_RE = re.compile(
+    r"(.{2,48}?)(?:(?:[\s,\-]+|\s+(?:and|or|then|and\s+then)\s+)+\1){2,}",
+    re.IGNORECASE,
+)
+_HYPHEN_LOOP_RE = re.compile(r"(?:^|(?<=[\s(]))(?:-?[a-zA-Z0-9.]{1,4}[,\-x]){4,}-?[a-zA-Z0-9.]{0,4}")
+_NOISE_BAR_RE = re.compile(r"[\u00AF\u203E_=\-~]{3,}")
 
 
 def _collapse_word_loops(text: str) -> str:
@@ -42,28 +48,31 @@ def _collapse_word_loops(text: str) -> str:
             if i + size * 3 <= len(words):
                 base = [w.strip(",.;:-").lower() for w in words[i : i + size]]
                 if any(base):
-                    step = size
-                    # Check direct concatenation or 1-word 'and'/'or' connector between repetitions.
-                    reps_direct = 1
-                    j = i + size
-                    while j + size <= len(words) and [w.strip(",.;:-").lower() for w in words[j : j + size]] == base:
-                        reps_direct += 1
-                        j += size
-                    if reps_direct >= 3:
-                        i = j
+                    for glue in (0, 1, 2):
+                        if glue == 1 and words[i + size].strip(",.;:-").lower() not in {"and", "or", "then"}:
+                            continue
+                        if glue == 2 and [w.strip(",.;:-").lower() for w in words[i + size : i + size + 2]] != ["and", "then"]:
+                            continue
+                        reps = 1
+                        pos = i + size
+                        while (
+                            pos + glue + size <= len(words)
+                            and [w.strip(",.;:-").lower() for w in words[pos + glue : pos + glue + size]] == base
+                        ):
+                            if glue == 1 and words[pos].strip(",.;:-").lower() not in {"and", "or", "then"}:
+                                break
+                            if glue == 2 and [w.strip(",.;:-").lower() for w in words[pos : pos + 2]] != ["and", "then"]:
+                                break
+                            reps += 1
+                            pos += glue + size
+                        if reps >= 3:
+                            i = pos
+                            break
+                    else:
+                        out.append(words[i])
+                        i += 1
                         continue
-                    reps_glued = 1
-                    k = i + size
-                    while (
-                        k + 1 + size <= len(words)
-                        and words[k].strip(",.;:-").lower() in {"and", "or"}
-                        and [w.strip(",.;:-").lower() for w in words[k + 1 : k + 1 + size]] == base
-                    ):
-                        reps_glued += 1
-                        k += 1 + size
-                    if reps_glued >= 3:
-                        i = k
-                        continue
+                    continue
             out.append(words[i])
             i += 1
         words = out
@@ -74,7 +83,7 @@ def _collapse_word_loops(text: str) -> str:
 
 def _is_artefact(char: str) -> bool:
     code = ord(char)
-    if unicodedata.category(char) in {"Cc", "Cf", "Cs", "Co", "Cn"}:
+    if code == 0xFFFD or unicodedata.category(char) in {"Cc", "Cf", "Cs", "Co", "Cn"}:
         return True
     return any(low <= code <= high for low, high in _ARTEFACT_RANGES)
 
@@ -104,7 +113,10 @@ def clean_asr_segment(
     compression_ratio: float = 0.0,
 ) -> str:
     """Reject or collapse Whisper repetition loops and off-script hallucinations."""
-    if compression_ratio and compression_ratio > 2.2:
+    lang = (language or "").strip().lower()
+    # Multi-byte UTF-8 Devanagari/Kannada scripts naturally zlib-compress higher than ASCII English.
+    cr_limit = 2.85 if lang in {"hi", "kn"} else 2.25
+    if compression_ratio and compression_ratio > cr_limit:
         return ""
     cleaned = normalize_transcript(text)
     if not cleaned:
@@ -113,7 +125,6 @@ def clean_asr_segment(
     letters = [ch for ch in cleaned if ch.isalpha()]
     if letters:
         off_script = _OFF_SCRIPT_CHARS.findall(cleaned)
-        lang = (language or "").strip().lower()
         if lang in {"", "en", "hi", "kn"} and len(off_script) >= 2 and (len(off_script) / len(letters)) > 0.15:
             return ""
 
@@ -121,8 +132,10 @@ def clean_asr_segment(
     if len(pre_tokens) >= 8 and (len(set(pre_tokens)) / len(pre_tokens)) < 0.42:
         return ""
 
+    cleaned = _NOISE_BAR_RE.sub(" ", cleaned)
     cleaned = _CHAR_RUN_RE.sub(lambda m: m.group(1), cleaned)
     cleaned = _HYPHEN_LOOP_RE.sub("", cleaned)
+    cleaned = _PAIR_RUN_RE.sub("", cleaned)
     cleaned = _collapse_word_loops(cleaned)
     cleaned = _PHRASE_LOOP_RE.sub("", cleaned)
     cleaned = " ".join(cleaned.split()).strip(" ,;-")

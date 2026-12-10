@@ -106,6 +106,8 @@ def _run_local_model(directory, vision, model_path):
                 "messages": messages or [{"role": "user", "content": content}],
                 "temperature": temperature,
                 "max_tokens": limit,
+                "repeat_penalty": 1.15,
+                "repeat_last_n": 128,
             }
             if stop:
                 payload["stop"] = list(stop)

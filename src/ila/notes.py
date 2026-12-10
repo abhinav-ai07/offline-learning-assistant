@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 from ila.config import LlmSettings
 from ila.events import CaptionEvent
 from ila.llm import LlmProvider, create_llm
-from ila.text import normalize_transcript
+from ila.text import _collapse_word_loops, normalize_transcript
 
 if TYPE_CHECKING:  # pragma: no cover
     from ila.curriculum import SyllabusContext
@@ -89,18 +89,24 @@ def translate_lines_to_english(
             # Handle callable taking (messages, max_tokens) as used in classroom.local_model
             raw = complete_fn([{"type": "text", "text": prompt}], 1024)
         by_idx: dict[int, str] = {}
-        for row in str(raw or "").splitlines():
-            m = re.match(r"^\s*\[?(\d+)\]?[:.\s-]+(.+)$", row.strip())
-            if m:
-                by_idx[int(m.group(1))] = m.group(2).strip()
+        chunks_found = list(re.finditer(r"(?:^|\n|\s)\[(\d+)\]\s*", str(raw or "")))
+        if chunks_found:
+            for pos, m in enumerate(chunks_found):
+                end_pos = chunks_found[pos + 1].start() if pos + 1 < len(chunks_found) else len(str(raw))
+                by_idx[int(m.group(1))] = str(raw)[m.end() : end_pos].strip()
+        else:
+            for row in str(raw or "").splitlines():
+                m = re.match(r"^\s*\[?(\d+)\]?[:.\s-]+(.+)$", row.strip())
+                if m:
+                    by_idx[int(m.group(1))] = m.group(2).strip()
         if not by_idx and str(raw or "").strip():
             # Single paragraph fallback if numbering was omitted
-            cleaned = normalize_transcript(str(raw).strip())
+            cleaned = _collapse_word_loops(normalize_transcript(str(raw).strip()))
             if cleaned:
                 translated.append(TranscriptLine(text=cleaned, start=items[0].start, end=items[-1].end))
             return
         for idx, item in enumerate(items, 1):
-            en_text = normalize_transcript(by_idx.get(idx, ""))
+            en_text = _collapse_word_loops(normalize_transcript(by_idx.get(idx, "")))
             if en_text:
                 translated.append(TranscriptLine(text=en_text, start=item.start, end=item.end))
 
