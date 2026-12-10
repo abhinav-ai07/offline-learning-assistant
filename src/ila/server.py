@@ -70,6 +70,7 @@ from pydantic import BaseModel, Field
 
 from ila import __version__, hardware
 from ila.asr import AsrProvider, create_asr
+from ila.asr.faster_whisper import resolve_asr_model
 from ila.audio import FileSource, QueueAudioSource, build_source, list_input_devices
 from ila.auth import (
     compute_expiration,
@@ -103,8 +104,10 @@ from ila.notes import (
     NoteResult,
     NotesGenerator,
     TranscriptLine,
+    contains_non_english_script,
     lines_from_events,
     lines_from_text,
+    translate_lines_to_english,
 )
 from ila.pipeline import CaptionPipeline
 from ila.quiz import QuizEngine, build_question_bank
@@ -308,6 +311,9 @@ class NoteLine(BaseModel):
 class NotesRequest(BaseModel):
     lines: list[NoteLine] = Field(default_factory=list)
     text: str | None = None
+    language: str = "en"
+    english_lines: list[NoteLine] = Field(default_factory=list)
+    english_text: str | None = None
     title: str = "Lecture notes"
     class_level: int | None = None
     subject: str | None = None
@@ -318,6 +324,15 @@ class NotesRequest(BaseModel):
     use_syllabus: bool = True
     require_syllabus_match: bool = True
     budget_s: float | None = Field(default=None, gt=0, le=900)
+
+
+class AskChatUpsertRequest(BaseModel):
+    id: str = Field(min_length=1, max_length=120)
+    subject: str = Field(min_length=1, max_length=80)
+    chapter_number: int | None = None
+    chapter_title: str = ""
+    title: str = Field(default="Doubt conversation", max_length=160)
+    messages: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class AskRequest(BaseModel):
@@ -755,6 +770,66 @@ def _ask_llm_provider(profile_override: str | None = None) -> LlmProvider | None
         return None
 
 
+def _normalize_asr_language(language: str | None) -> str | None:
+    lang = (language or "en").strip().lower()
+    if lang in ("", "auto"):
+        return None
+    if lang not in ("en", "hi", "kn"):
+        raise HTTPException(
+            status_code=422,
+            detail="Supported transcript languages are English (en), Hindi (hi), and Kannada (kn).",
+        )
+    return lang
+
+
+def _asr_settings_for_language(settings: Settings, language: str | None) -> Settings:
+    copy = settings.model_copy(deep=True)
+    lang = _normalize_asr_language(language)
+    copy.asr.language = lang
+    copy.asr.model = resolve_asr_model(copy.asr.model, lang, copy.asr.model_dir)
+    if lang in ("hi", "kn") or lang is None:
+        model_dir = Path(copy.asr.model_dir).expanduser()
+        if not (model_dir / f"models--Systran--faster-whisper-{copy.asr.model}").is_dir():
+            copy.asr.local_files_only = False
+    return copy
+
+
+def _resolve_note_english_lines(
+    settings: Settings,
+    lines: list[TranscriptLine],
+    *,
+    language: str | None = None,
+    pretranslated: list[TranscriptLine] | None = None,
+    profile: str | None = None,
+) -> list[TranscriptLine]:
+    """Return English lines suitable for NCERT syllabus matching and English note generation."""
+    if pretranslated and not contains_non_english_script(" ".join(item.text for item in pretranslated)):
+        return pretranslated
+
+    lang = (language or "").strip().lower() or None
+    joined = " ".join(line.text for line in lines)
+    needs_translation = lang in ("hi", "kn") or contains_non_english_script(joined)
+    if not needs_translation:
+        return lines
+
+    # If the model uses balanced (Qwen3.5-2B via classroom.py), translate right inside balanced or local LLM
+    resolved = profile or settings.llm.profile
+    if resolved == "auto" and settings.llm.profile != "auto":
+        resolved = settings.llm.profile
+    if settings.llm.enabled and resolved in {"balanced", "auto"} and not settings.llm.model_path:
+        from ila.classroom import local_model
+
+        with NOTES_LOCK, local_model(Path(settings.llm.model_dir), False) as complete:
+            return translate_lines_to_english(lines, complete, source_language=lang)
+
+    if settings.llm.enabled:
+        provider = LLM_REGISTRY.get(settings, profile=resolved)
+        if getattr(provider, "available", False):
+            return translate_lines_to_english(lines, provider.complete, source_language=lang)
+
+    return lines
+
+
 def _generate_notes_sync(
     settings: Settings,
     lines: list[TranscriptLine],
@@ -764,6 +839,7 @@ def _generate_notes_sync(
     syllabus: Any,
     images: list[str] | None = None,
     observations: list[str] | None = None,
+    source_language: str | None = None,
 ) -> NoteResult:
     resolved: str | None = None
     if settings.llm.enabled:
@@ -775,35 +851,82 @@ def _generate_notes_sync(
 
     if resolved == "auto" and settings.llm.profile != "auto":
         resolved = settings.llm.profile
-    if settings.llm.enabled and resolved in {"balanced", "auto"} and not settings.llm.model_path:
+    if (images or observations) and settings.llm.enabled and resolved in {"balanced", "auto"} and not settings.llm.model_path:
         from ila.classroom import classroom_notes
         with NOTES_LOCK:
-            return classroom_notes(settings.llm, lines, title, images or [], syllabus, observations)
+            return classroom_notes(
+                settings.llm,
+                lines,
+                title,
+                images or [],
+                syllabus,
+                observations,
+                source_language=source_language,
+            )
     if images or observations:
         raise ValueError("Classroom images require the balanced Qwen3.5 2B model")
     provider = LLM_REGISTRY.get(settings, profile=resolved)
     generator = NotesGenerator(provider, settings.llm)
     with NOTES_LOCK:
-        return generator.generate(lines, title=title, syllabus=syllabus)
+        return generator.generate(
+            lines,
+            title=title,
+            syllabus=syllabus,
+            source_language=source_language,
+        )
+
+
+def _unpack_transcribe_result(
+    result: tuple[Any, ...],
+) -> tuple[list[TranscriptLine], float, dict[str, Any], list[TranscriptLine]]:
+    lines, duration_s, asr_info = result[0], result[1], result[2]
+    english_lines = list(result[3]) if len(result) > 3 else []
+    return lines, duration_s, asr_info, english_lines
 
 
 def _transcribe_audio_lines(
     settings: Settings,
     path: Path,
-) -> tuple[list[TranscriptLine], float, dict[str, Any]]:
-    """Run offline ASR on an uploaded audio file (batched VAD on CPU when supported)."""
+) -> tuple[list[TranscriptLine], float, dict[str, Any], list[TranscriptLine]]:
+    """Run offline ASR on an uploaded audio file, plus English translation when non-English."""
+    lang = settings.asr.language
     with TRANSCRIBE_LOCK:
         asr = REGISTRY.get(settings)
         batched_fn = getattr(asr, "transcribe_file_batched", None)
+        english_lines: list[TranscriptLine] = []
+        used_english_fallback = False
         if callable(batched_fn):
             raw_segments, duration_s = batched_fn(
                 path,
                 batch_size=settings.asr.batch_size,
+                language=lang,
+                task="transcribe",
             )
             lines = [
                 TranscriptLine(text=text, start=start, end=end)
                 for text, start, end in raw_segments
             ]
+            if lang in ("hi", "kn") or (lang is None and contains_non_english_script(" ".join(l.text for l in lines))):
+                try:
+                    raw_en, _ = batched_fn(
+                        path,
+                        batch_size=settings.asr.batch_size,
+                        language=lang or None,
+                        task="translate",
+                    )
+                    english_lines = [
+                        TranscriptLine(text=text, start=start, end=end)
+                        for text, start, end in raw_en
+                    ]
+                except Exception:
+                    logger.debug("whisper speech-to-english translate failed; will fall back to LLM", exc_info=True)
+                # Whisper base can drop code-switched Hinglish/Kannada segments after filtering Urdu/loops;
+                # promote the cleaner English translate stream whenever native output collapsed.
+                native_chars = sum(len(l.text.strip()) for l in lines)
+                english_chars = sum(len(l.text.strip()) for l in english_lines)
+                if english_lines and (not lines or native_chars < 0.45 * english_chars):
+                    lines = list(english_lines)
+                    used_english_fallback = True
         else:
             source = FileSource(
                 path,
@@ -821,7 +944,11 @@ def _transcribe_audio_lines(
 
     if not lines:
         raise ValueError("No speech was detected in the uploaded file")
-    return lines, duration_s, asr.info.to_dict()
+    info = asr.info.to_dict()
+    info["language"] = lang or "auto"
+    if used_english_fallback:
+        info["transcript_fallback"] = "english_translation"
+    return lines, duration_s, info, english_lines
 
 
 def _transcribe_file(
@@ -834,29 +961,52 @@ def _transcribe_file(
     profile: str,
     use_llm: bool,
 ) -> dict[str, Any]:
-    lines, duration_s, asr_info = _transcribe_audio_lines(settings, path)
+    lines, duration_s, asr_info, english_lines = _unpack_transcribe_result(
+        _transcribe_audio_lines(settings, path)
+    )
+    source_lang = settings.asr.language or "en"
+    note_source_lines = _resolve_note_english_lines(
+        settings,
+        lines,
+        language=source_lang,
+        pretranslated=english_lines,
+        profile=profile if use_llm else None,
+    )
 
-    syllabus = _syllabus_for(lines, class_level, subject)
+    syllabus = _syllabus_for(note_source_lines, class_level, subject)
     notes: dict[str, Any] | None = None
     markdown: str | None = None
     notes_error: str | None = None
     try:
         result = _generate_notes_sync(
             settings,
-            lines,
+            note_source_lines,
             title=title,
             profile=profile if use_llm else None,
             syllabus=syllabus,
+            source_language=source_lang,
         )
         notes = result.to_dict()
         markdown = result.to_markdown()
     except Exception as exc:  # a transcript is still useful if notes fail
         logger.exception("notes failed after upload transcription")
         notes_error = str(exc)
+        if note_source_lines:
+            fallback = NotesGenerator(None, settings.llm).generate(
+                note_source_lines,
+                title=title,
+                syllabus=syllabus,
+                source_language=source_lang,
+            )
+            notes = fallback.to_dict()
+            markdown = fallback.to_markdown()
 
     return {
         "lines": [line.to_dict() for line in lines],
         "transcript": " ".join(line.text for line in lines),
+        "language": source_lang,
+        "english_lines": [line.to_dict() for line in note_source_lines],
+        "english_transcript": " ".join(line.text for line in note_source_lines),
         "duration_s": round(duration_s, 2),
         "asr": asr_info,
         "notes": notes,
@@ -1648,6 +1798,25 @@ async def create_notes(
     settings = _request_settings(request)
     title = request.title.strip() or "Lecture notes"
 
+    pretranslated: list[TranscriptLine] | None = None
+    if request.english_lines:
+        pretranslated = [
+            TranscriptLine(text=normalize_transcript(item.text), start=item.start, end=item.end)
+            for item in request.english_lines
+            if normalize_transcript(item.text)
+        ]
+    elif request.english_text and request.english_text.strip():
+        pretranslated = lines_from_text(request.english_text)
+
+    note_source_lines = await asyncio.to_thread(
+        _resolve_note_english_lines,
+        settings,
+        lines,
+        language=request.language,
+        pretranslated=pretranslated,
+        profile=None if not settings.llm.enabled else request.profile,
+    )
+
     syllabus = None
     mapped_topic = None
     chapter_number = None
@@ -1655,7 +1824,7 @@ async def create_notes(
     matched_terms: list[str] = []
 
     if request.use_syllabus:
-        syllabus = _syllabus_for(lines, class_level, subject)
+        syllabus = _syllabus_for(note_source_lines, class_level, subject)
         has_defined_chapters = bool(syllabus and getattr(syllabus.course, "chapters", ()))
         if has_defined_chapters and request.require_syllabus_match:
             if not syllabus or not getattr(syllabus, "matches", None):
@@ -1693,12 +1862,13 @@ async def create_notes(
         result = await asyncio.to_thread(
             _generate_notes_sync,
             settings,
-            lines,
+            note_source_lines,
             title=title,
             profile=None if not settings.llm.enabled else request.profile,
             syllabus=syllabus,
             images=request.images,
             observations=None if request.images else request.image_observations,
+            source_language=request.language,
         )
     except HTTPException:
         raise
@@ -1755,6 +1925,7 @@ async def transcribe_upload(
     profile: Annotated[str, Form()] = "auto",
     use_llm: Annotated[bool, Form()] = True,
     title: Annotated[str, Form()] = "",
+    language: Annotated[str, Form()] = "en",
     budget_s: Annotated[float | None, Form()] = None,
 ) -> dict[str, Any]:
     level, name = _selection(class_level, subject)
@@ -1766,7 +1937,7 @@ async def transcribe_upload(
     suffix = Path(file.filename or "lecture.wav").suffix.lower() or ".wav"
     target = upload_dir / f"{uuid4().hex}{suffix}"
 
-    settings = SETTINGS.model_copy(deep=True)
+    settings = _asr_settings_for_language(SETTINGS, language)
     settings.partials.enabled = False
     settings.llm.enabled = use_llm and profile != "extractive"
     if budget_s is not None:
@@ -1828,6 +1999,7 @@ async def student_transcribe_upload(
     profile: Annotated[str, Form()] = "auto",
     use_llm: Annotated[bool, Form()] = True,
     title: Annotated[str, Form()] = "",
+    language: Annotated[str, Form()] = "en",
     lines_json: Annotated[str, Form()] = "",
     images: Annotated[list[UploadFile] | None, File()] = None,
 ) -> dict[str, Any]:
@@ -1842,7 +2014,7 @@ async def student_transcribe_upload(
     final_target: Path | None = None
     saved = False
 
-    settings = SETTINGS.model_copy(deep=True)
+    settings = _asr_settings_for_language(SETTINGS, language)
     settings.partials.enabled = False
     settings.llm.enabled = use_llm and profile != "extractive"
 
@@ -1866,18 +2038,28 @@ async def student_transcribe_upload(
             except Exception:
                 lines = []
 
+        english_lines: list[TranscriptLine] = []
         if lines:
             last_end = lines[-1].end or 0.0
             first_start = lines[0].start or 0.0
             duration_s = max(0.0, float(last_end) - float(first_start))
-            asr_info = {"model": settings.asr.model}
+            asr_info = {"model": settings.asr.model, "language": settings.asr.language or "en"}
         else:
-            lines, duration_s, asr_info = await asyncio.to_thread(
-                _transcribe_audio_lines, settings, tmp_target
+            lines, duration_s, asr_info, english_lines = _unpack_transcribe_result(
+                await asyncio.to_thread(_transcribe_audio_lines, settings, tmp_target)
             )
 
+        note_source_lines = await asyncio.to_thread(
+            _resolve_note_english_lines,
+            settings,
+            lines,
+            language=settings.asr.language or language,
+            pretranslated=english_lines,
+            profile=profile if settings.llm.enabled else None,
+        )
+
         matched_subject, syllabus_ctx, top_match = _match_student_audio_to_syllabus(
-            lines, class_level, subject
+            note_source_lines, class_level, subject
         )
         chapter_number = int(top_match.chapter.number)
         chapter_title = str(top_match.chapter.title)
@@ -1892,17 +2074,27 @@ async def student_transcribe_upload(
             note_result = await asyncio.to_thread(
                 _generate_notes_sync,
                 settings,
-                lines,
+                note_source_lines,
                 title=lesson_title,
                 profile=profile if settings.llm.enabled else None,
                 images=classroom_images,
                 syllabus=syllabus_ctx,
+                source_language=settings.asr.language or language,
             )
             notes_dict = note_result.to_dict()
             markdown = note_result.to_markdown()
         except Exception as exc:
             logger.exception("student note generation failed after transcription")
             notes_error = str(exc)
+            if note_source_lines:
+                fallback = NotesGenerator(None, settings.llm).generate(
+                    note_source_lines,
+                    title=lesson_title,
+                    syllabus=syllabus_ctx,
+                    source_language=settings.asr.language or language,
+                )
+                notes_dict = fallback.to_dict()
+                markdown = fallback.to_markdown()
 
         final_dir = _store().path.parent / "recordings" / f"class_{class_level}" / matched_subject / current_user["id"]
         final_dir.mkdir(parents=True, exist_ok=True)
@@ -1910,6 +2102,12 @@ async def student_transcribe_upload(
         shutil.move(str(tmp_target), str(final_target))
 
         transcript_text = " ".join(line.text for line in lines)
+        english_transcript_text = " ".join(line.text for line in note_source_lines)
+        saved_transcript = (
+            english_transcript_text
+            if (settings.asr.language in ("hi", "kn") and asr_info.get("transcript_fallback") == "english_translation")
+            else transcript_text
+        )
         rel_audio_path = final_target.relative_to(_store().path.parent).as_posix()
         lesson_id = _store().create_lesson(
             title=lesson_title,
@@ -1920,7 +2118,7 @@ async def student_transcribe_upload(
             chapter_title=chapter_title,
             teacher_id=current_user["id"],
             teaching_date=date.today().isoformat(),
-            transcript=transcript_text,
+            transcript=saved_transcript,
             notes_markdown=markdown,
             notes_json=notes_dict,
             duration_s=round(duration_s, 2),
@@ -1947,6 +2145,9 @@ async def student_transcribe_upload(
             "matched_terms": matched_terms,
             "lines": [line.to_dict() for line in lines],
             "transcript": transcript_text,
+            "language": settings.asr.language or "en",
+            "english_lines": [line.to_dict() for line in note_source_lines],
+            "english_transcript": " ".join(line.text for line in note_source_lines),
             "duration_s": round(duration_s, 2),
             "asr": asr_info,
             "notes": notes_dict,
@@ -2021,6 +2222,7 @@ async def transcribe_upload_stream(
     file: Annotated[UploadFile, File()],
     class_level: Annotated[int, Form()] = 10,
     subject: Annotated[str, Form()] = "science",
+    language: Annotated[str, Form()] = "en",
 ) -> StreamingResponse:
     """Stream real-time partial and final transcript lines while transcribing a teacher audio upload."""
     level, name = _selection(class_level, subject)
@@ -2035,7 +2237,7 @@ async def transcribe_upload_stream(
     target = upload_dir / f"{uuid4().hex}{suffix}"
     await _stream_upload_to_path(file, target)
 
-    settings = SETTINGS.model_copy(deep=True)
+    settings = _asr_settings_for_language(SETTINGS, language)
     settings.partials.enabled = True
     settings.partials.after_s = min(settings.partials.after_s, 0.8)
     settings.partials.interval_s = min(settings.partials.interval_s, 1.0)
@@ -2092,6 +2294,7 @@ async def student_transcribe_upload_stream(
     profile: Annotated[str, Form()] = "auto",
     use_llm: Annotated[bool, Form()] = True,
     title: Annotated[str, Form()] = "",
+    language: Annotated[str, Form()] = "en",
     lines_json: Annotated[str, Form()] = "",
     images: Annotated[list[UploadFile] | None, File()] = None,
 ) -> StreamingResponse:
@@ -2105,7 +2308,7 @@ async def student_transcribe_upload_stream(
     tmp_target = _store().path.parent / "recordings" / "_tmp" / f"{uuid4().hex}{suffix}"
     await _stream_upload_to_path(file, tmp_target)
 
-    settings = SETTINGS.model_copy(deep=True)
+    settings = _asr_settings_for_language(SETTINGS, language)
     settings.partials.enabled = True
     settings.partials.after_s = min(settings.partials.after_s, 0.8)
     settings.partials.interval_s = min(settings.partials.interval_s, 1.0)
@@ -2164,9 +2367,17 @@ async def student_transcribe_upload_stream(
                         break
                 await task
 
+            note_source_lines = await asyncio.to_thread(
+                _resolve_note_english_lines,
+                settings,
+                lines,
+                language=settings.asr.language or language,
+                profile=profile if settings.llm.enabled else None,
+            )
+
             try:
                 matched_subject, syllabus_ctx, top_match = _match_student_audio_to_syllabus(
-                    lines, class_level, subject
+                    note_source_lines, class_level, subject
                 )
             except HTTPException as exc:
                 yield _ndjson({"type": "error", "status_code": exc.status_code, "detail": exc.detail})
@@ -2196,11 +2407,12 @@ async def student_transcribe_upload_stream(
                 note_result = await asyncio.to_thread(
                     _generate_notes_sync,
                     settings,
-                    lines,
+                    note_source_lines,
                     title=lesson_title,
                     profile=profile if settings.llm.enabled else None,
                     images=classroom_images,
                     syllabus=syllabus_ctx,
+                    source_language=settings.asr.language or language,
                 )
                 notes_dict = note_result.to_dict()
                 markdown = note_result.to_markdown()
@@ -2949,6 +3161,59 @@ def student_faqs(user: Annotated[dict, Depends(require_student)], subject: str |
     return _store().list_faqs(user["id"], subject=subject)
 
 
+@app.get("/api/student/ask-faqs")
+def student_ask_faqs(
+    user: Annotated[dict, Depends(require_student)],
+    subject: str = "science",
+    chapter_number: int | None = None,
+) -> dict[str, Any]:
+    from ila.faqs import get_contextual_faqs
+
+    enrollment = _store().get_student_enrollment(user["id"])
+    class_level = int(enrollment.get("class_level") or user.get("class_level") or 10)
+    published = _store().list_faqs(user["id"], subject=subject)
+    return get_contextual_faqs(
+        class_level=class_level,
+        subject=subject,
+        chapter_number=chapter_number,
+        published_faqs=published,
+    )
+
+
+@app.get("/api/student/ask-chats")
+def student_list_ask_chats(
+    user: Annotated[dict, Depends(require_student)],
+) -> list[dict[str, Any]]:
+    return _store().list_ask_chats(user["id"])
+
+
+@app.post("/api/student/ask-chats")
+def student_upsert_ask_chat(
+    body: AskChatUpsertRequest,
+    user: Annotated[dict, Depends(require_student)],
+) -> dict[str, Any]:
+    return _store().upsert_ask_chat(
+        student_id=user["id"],
+        chat_id=body.id,
+        subject=body.subject,
+        chapter_number=body.chapter_number,
+        chapter_title=body.chapter_title,
+        title=body.title,
+        messages=body.messages,
+    )
+
+
+@app.delete("/api/student/ask-chats/{chat_id}")
+def student_delete_ask_chat(
+    chat_id: str,
+    user: Annotated[dict, Depends(require_student)],
+) -> dict[str, str]:
+    deleted = _store().delete_ask_chat(user["id"], chat_id)
+    if not deleted:
+        raise HTTPException(404, "Chat history entry not found")
+    return {"status": "deleted"}
+
+
 @app.get("/api/teacher/faqs")
 def teacher_faqs(user: Annotated[dict, Depends(require_teacher)]):
     return _store().list_faqs(user["id"], teacher=True)
@@ -3414,7 +3679,14 @@ def _apply_overrides(settings: Settings, request: dict[str, Any]) -> Settings:
         settings.asr.model = str(request["model"]).strip()
     if "language" in request:
         language = request["language"]
-        settings.asr.language = None if not language or language == "auto" else str(language)
+        norm = None if not language or language == "auto" else str(language).strip().lower()
+        settings.asr.language = norm
+        if not request.get("model"):
+            settings.asr.model = resolve_asr_model(settings.asr.model, norm, settings.asr.model_dir)
+            if norm in ("hi", "kn") or norm is None:
+                model_dir = Path(settings.asr.model_dir).expanduser()
+                if not (model_dir / f"models--Systran--faster-whisper-{settings.asr.model}").is_dir():
+                    settings.asr.local_files_only = False
     if request.get("device") is not None:
         settings.audio.device = int(request["device"])
     if request.get("partials") is not None:
@@ -3516,7 +3788,7 @@ async def live_mic_captions(websocket: WebSocket) -> None:
         return
 
     await websocket.accept()
-    settings = SETTINGS.model_copy(deep=True)
+    settings = _asr_settings_for_language(SETTINGS, websocket.query_params.get("language") or "en")
     settings.partials.enabled = True
     settings.partials.after_s = min(settings.partials.after_s, 0.9)
     settings.partials.interval_s = min(settings.partials.interval_s, 1.1)

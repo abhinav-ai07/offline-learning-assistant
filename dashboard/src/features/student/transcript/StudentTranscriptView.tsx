@@ -6,7 +6,6 @@ import type { AuthUser, DemoLine, StudentTranscribeResponse, SubjectInfo } from 
 import {
   BookIcon,
   CheckCircleIcon,
-  CopyIcon,
   FileTextIcon,
   MicIcon,
   RefreshCwIcon,
@@ -15,7 +14,7 @@ import {
   WarningIcon,
 } from "../../../components/icons";
 import { AudioRecorder } from "../../../shared/components/AudioRecorder";
-import { MathMarkdown } from "../../../shared/components/MathMarkdown";
+import { StudyDualWorkspace } from "../../../shared/components/StudyDualWorkspace";
 
 interface StudentTranscriptViewProps {
   user: AuthUser;
@@ -31,6 +30,7 @@ export function StudentTranscriptView({
   const classLevel = user.class_level || 10;
   const [subjects, setSubjects] = useState<SubjectInfo[]>([]);
   const [selectedSubject, setSelectedSubject] = useState<string>("auto");
+  const [transcriptLanguage, setTranscriptLanguage] = useState<"en" | "hi" | "kn">("en");
   const [customTitle, setCustomTitle] = useState("");
   const [audioSource, setAudioSource] = useState<"upload" | "record">("upload");
   const [images, setImages] = useState<File[]>([]);
@@ -39,8 +39,6 @@ export function StudentTranscriptView({
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<StudentTranscribeResponse | null>(null);
-  const [previewTab, setPreviewTab] = useState<"notes" | "transcript">("notes");
-  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     getClassSubjects(classLevel)
@@ -77,23 +75,16 @@ export function StudentTranscriptView({
         subject: selectedSubject,
         profile: "auto",
         useLlm: true,
+        language: transcriptLanguage,
         title: customTitle.trim() || undefined,
-        lines: usePrecomputedMicLines ? liveLines : undefined,
+        lines: usePrecomputedMicLines && transcriptLanguage === "en" ? liveLines : undefined,
       });
       setResult(resp);
-      setPreviewTab(resp.markdown ? "notes" : "transcript");
     } catch (err) {
       setError(messageOf(err));
     } finally {
       setProcessing(false);
     }
-  };
-
-  const handleCopyTranscript = () => {
-    if (!result?.transcript) return;
-    navigator.clipboard.writeText(result.transcript);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
   };
 
   const handleReset = () => {
@@ -146,6 +137,21 @@ export function StudentTranscriptView({
                     {subj.name}
                   </option>
                 ))}
+              </select>
+            </div>
+
+            <div className="form-group form-col">
+              <label htmlFor="student-audio-lang">Transcript Language</label>
+              <select
+                id="student-audio-lang"
+                className="form-select"
+                value={transcriptLanguage}
+                onChange={(e) => setTranscriptLanguage(e.target.value as "en" | "hi" | "kn")}
+                disabled={processing}
+              >
+                <option value="en">English (en)</option>
+                <option value="hi">Hindi — हिन्दी (hi) (Notes in English)</option>
+                <option value="kn">Kannada — ಕನ್ನಡ (kn) (Notes in English)</option>
               </select>
             </div>
 
@@ -213,7 +219,7 @@ export function StudentTranscriptView({
             </label>
           </div>
         ) : (
-          <AudioRecorder onRecordingComplete={handleRecordingComplete} />
+          <AudioRecorder onRecordingComplete={handleRecordingComplete} language={transcriptLanguage} />
         )}
 
         {error && (
@@ -297,58 +303,20 @@ export function StudentTranscriptView({
             </div>
           </div>
 
-          {result.notes_error && (
-            <div className="form-error-alert" style={{ marginBottom: 16 }}>
-              <WarningIcon width={16} height={16} />
-              <span>Transcript saved, but note synthesis reported: {result.notes_error}</span>
-            </div>
-          )}
-
-          <div className="lesson-tabs-nav transcript-preview-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={previewTab === "notes"}
-              className={`tab-btn ${previewTab === "notes" ? "active" : ""}`}
-              onClick={() => setPreviewTab("notes")}
-            >
-              Structured Notes
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={previewTab === "transcript"}
-              className={`tab-btn ${previewTab === "transcript" ? "active" : ""}`}
-              onClick={() => setPreviewTab("transcript")}
-            >
-              Generated Transcript
-            </button>
-          </div>
-
-          {previewTab === "notes" ? (
-            <div className="student-notes-sheet">
-              <MathMarkdown className="markdown-body">
-                {result.markdown || "_No structured notes generated._"}
-              </MathMarkdown>
-            </div>
-          ) : (
-            <div>
-              <div className="pane-header-actions" style={{ marginBottom: 12 }}>
-                <span className="subtext">Duration: {Math.round(result.duration_s)}s</span>
-                <button
-                  type="button"
-                  className="btn btn-outline btn-sm"
-                  onClick={handleCopyTranscript}
-                >
-                  <CopyIcon width={14} height={14} />
-                  {copied ? "Copied!" : "Copy Transcript"}
-                </button>
-              </div>
-              <div className="transcript-paragraphs-box">
-                <p className="transcript-paragraph">{result.transcript}</p>
-              </div>
-            </div>
-          )}
+          <StudyDualWorkspace
+            title="Transcript & Study Notes"
+            subtitle={`Sorted into ${result.subject_label} · Chapter ${result.chapter_number}: ${result.chapter_title}`}
+            language={result.language || transcriptLanguage}
+            transcript={result.transcript}
+            lines={result.lines}
+            englishTranscript={result.english_transcript}
+            englishLines={result.english_lines}
+            markdown={result.markdown}
+            usedLlm={Boolean(result.notes?.used_llm)}
+            notesError={result.notes_error}
+            durationS={result.duration_s}
+            transcriptFallback={result.asr?.transcript_fallback as string | undefined}
+          />
         </div>
       )}
     </div>

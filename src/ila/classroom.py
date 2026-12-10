@@ -120,7 +120,7 @@ def _run_local_model(directory, vision, model_path):
             with client.open(request, timeout=600) as response:
                 choice = json.load(response)["choices"][0]
             answer = choice["message"]["content"].strip()
-            if not answer or choice["finish_reason"] == "length":
+            if not answer or (schema is not None and choice["finish_reason"] == "length"):
                 raise RuntimeError("Qwen returned an empty or truncated response")
             return answer
 
@@ -141,6 +141,71 @@ def chunks(text, size=5600):
         text = text[cut:].lstrip()
     if text:
         yield text
+
+
+_SPOKEN_NUMBERS = {
+    "zero": "0",
+    "one": "1",
+    "two": "2",
+    "square": "2",
+    "squared": "2",
+    "three": "3",
+    "cube": "3",
+    "cubed": "3",
+    "four": "4",
+    "five": "5",
+    "six": "6",
+    "seven": "7",
+    "eight": "8",
+    "nine": "9",
+    "ten": "10",
+}
+
+
+def _norm_words(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", text.casefold()))
+
+
+def _allowed_digits(quote: str) -> set[str]:
+    digits = set(re.findall(r"\d+", quote))
+    for word in re.findall(r"[a-z]+", quote.casefold()):
+        if word in _SPOKEN_NUMBERS:
+            digits.add(_SPOKEN_NUMBERS[word])
+    return digits
+
+
+def _coalesce_lines(lines, max_chars: int = 220, max_gap_s: float = 4.0):
+    """Merge short adjacent ASR fragments into coherent utterances for cleaner quoting."""
+    from ila.notes import TranscriptLine
+
+    merged = []
+    cur_texts: list[str] = []
+    cur_start = None
+    cur_end = None
+    cur_len = 0
+    for line in lines:
+        txt = " ".join(line.text.split()).strip()
+        if not txt:
+            continue
+        gap_ok = (
+            cur_end is None
+            or line.start is None
+            or (float(line.start) - float(cur_end)) <= max_gap_s
+        )
+        if cur_texts and (cur_len + 1 + len(txt) > max_chars or not gap_ok):
+            merged.append(TranscriptLine(text=" ".join(cur_texts), start=cur_start, end=cur_end))
+            cur_texts = []
+            cur_start = None
+            cur_end = None
+            cur_len = 0
+        if not cur_texts:
+            cur_start = line.start
+        cur_texts.append(txt)
+        cur_end = line.end if line.end is not None else cur_end
+        cur_len += len(txt) + 1
+    if cur_texts:
+        merged.append(TranscriptLine(text=" ".join(cur_texts), start=cur_start, end=cur_end))
+    return merged
 
 
 def grounded_points(complete, sources, evidence, sections, seen, cited):
@@ -181,8 +246,18 @@ def grounded_points(complete, sources, evidence, sections, seen, cited):
         if not quote or not explanation or not topic or explanation.casefold() in seen:
             continue
         matches = [label for text, label in evidence if quote in " ".join(text.split()).casefold()]
+        if not matches:
+            norm_quote = _norm_words(quote)
+            if len(norm_quote.split()) >= 3:
+                matches = [label for text, label in evidence if norm_quote in _norm_words(text)]
+                if not matches:
+                    for idx in range(len(evidence) - 1):
+                        pair_text = f"{evidence[idx][0]} {evidence[idx + 1][0]}"
+                        if norm_quote in _norm_words(pair_text):
+                            matches = [evidence[idx][1]]
+                            break
         if not matches or not set(re.findall(r"\d+", topic + " " + explanation)).issubset(
-            re.findall(r"\d+", quote)
+            _allowed_digits(quote)
         ):
             continue
         if quote in cited or any(
@@ -198,26 +273,39 @@ def grounded_points(complete, sources, evidence, sections, seen, cited):
         )
 
 
-def classroom_notes(settings, lines, title, images, syllabus=None, previous_observations=None, *, retain_observations=False):
+def classroom_notes(settings, lines, title, images, syllabus=None, previous_observations=None, *, retain_observations=False, source_language=None):
     started = time.monotonic()
     for image in images:
         validate_image(image)
     directory = Path(settings.model_dir)
-    # Suppress obvious video promotions and repeated ASR loops only in the notes input.
-    spoken = []
-    previous = ""
-    for line in lines:
-        normalized = " ".join(line.text.lower().split())
-        if re.search(r"\bsubscribe to (?:our|my|the|this) channel\b", normalized):
-            continue
-        if normalized == previous:
-            continue
-        label = f"Spoken {line.start:.1f}s" if line.start is not None else "Spoken"
-        spoken.append(f"[{label}] {line.text}")
-        previous = normalized
-    sources = "\n".join(spoken)
+    from ila.notes import contains_non_english_script, translate_lines_to_english
+
+    needs_translation = contains_non_english_script(" ".join(line.text for line in lines))
     observations = list(previous_observations or [])
+    sections = {}
+    seen = set()
+    cited = set()
+    working_lines = _coalesce_lines(lines)
     with local_model(directory, bool(images)) as complete:
+        if needs_translation and working_lines:
+            working_lines = translate_lines_to_english(
+                working_lines,
+                complete,
+                source_language=source_language,
+            )
+        # Suppress obvious video promotions and repeated ASR loops only in the notes input.
+        spoken = []
+        previous = ""
+        for line in working_lines:
+            normalized = " ".join(line.text.lower().split())
+            if re.search(r"\bsubscribe to (?:our|my|the|this) channel\b", normalized):
+                continue
+            if normalized == previous:
+                continue
+            label = f"Spoken {line.start:.1f}s" if line.start is not None else "Spoken"
+            spoken.append(f"[{label}] {line.text}")
+            previous = normalized
+        sources = "\n".join(spoken)
         for index, image in enumerate(images, 1):
             description = complete(
                 [
@@ -238,11 +326,8 @@ def classroom_notes(settings, lines, title, images, syllabus=None, previous_obse
         sources += "\n" + "\n".join(observations)
         evidence = [
             (line.text, f"Spoken {line.start:.1f}s" if line.start is not None else "Spoken")
-            for line in lines
+            for line in working_lines
         ] + [(text, f"Image {i}") for i, text in enumerate(observations, 1)]
-        sections = {}
-        seen = set()
-        cited = set()
         for section in chunks(sources, 7000):
             grounded_points(complete, section, evidence, sections, seen, cited)
     if not sections and not (retain_observations and observations):
@@ -263,7 +348,7 @@ def classroom_notes(settings, lines, title, images, syllabus=None, previous_obse
         model=SPEC.filename,
         profile="balanced",
         image_observations=observations,
-        sentences=len(lines),
+        sentences=len(working_lines),
         latency_s=time.monotonic() - started,
         curriculum=syllabus.to_dict() if syllabus else None,
     )

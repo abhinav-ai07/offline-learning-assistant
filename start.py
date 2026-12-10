@@ -267,8 +267,9 @@ def main() -> None:
         if _ila_health_check():
             if _served_index_matches_dist():
                 print(f"[✓] Up-to-date ILA server is already running at {URL}")
-                print("    Opening browser...")
-                webbrowser.open(URL)
+                if "--no-browser" not in sys.argv:
+                    print("    Opening browser...")
+                    webbrowser.open(URL)
                 print("\n    To stop the existing server, press Ctrl+C in its terminal window.")
                 return
             pid = _pid_on_port()
@@ -312,17 +313,23 @@ def main() -> None:
 
     # 4. Launch uvicorn in a subprocess so we can monitor it ------------------
     env = {**os.environ, "PYTHONUNBUFFERED": "1", "ILA_HOME": str(ila_home)}
-    bundled_models = ila_home / "models" if SCHOOL else ROOT / ".ila" / "models"
-    if (bundled_models / "models--Systran--faster-whisper-base.en").is_dir():
-        env.setdefault("ILA_ASR__MODEL_DIR", str(bundled_models))
+    home_models = ila_home / "models"
+    repo_models = ROOT / ".ila" / "models"
     if SCHOOL:
-        env.setdefault("ILA_ASR__MODEL_DIR", str(bundled_models))
-        env.setdefault("ILA_LLM__MODEL_DIR", str(bundled_models / "llm"))
+        env.setdefault("ILA_ASR__MODEL_DIR", str(home_models))
+        env.setdefault("ILA_LLM__MODEL_DIR", str(home_models / "llm"))
         print(f"School database: {ila_home / 'data' / 'ila.sqlite3'}")
         print(f"ASR models: {env['ILA_ASR__MODEL_DIR']}")
         print(f"LLM models: {env['ILA_LLM__MODEL_DIR']}")
-    if (bundled_models / "llm").is_dir():
-        env.setdefault("ILA_LLM__MODEL_DIR", str(bundled_models / "llm"))
+    else:
+        for candidate in (home_models, repo_models):
+            if any(candidate.glob("models--Systran--faster-whisper-*")):
+                env.setdefault("ILA_ASR__MODEL_DIR", str(candidate))
+                break
+        for candidate in (home_models / "llm", repo_models / "llm"):
+            if any(candidate.glob("*.gguf")):
+                env.setdefault("ILA_LLM__MODEL_DIR", str(candidate))
+                break
     try:
         server_proc = subprocess.Popen(
             [

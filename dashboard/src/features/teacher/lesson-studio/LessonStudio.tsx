@@ -70,9 +70,11 @@ export function LessonStudio({
   const [audioDuration, setAudioDuration] = useState<number>(0);
 
   // Step 3: Transcription State
+  const [transcriptLanguage, setTranscriptLanguage] = useState<"en" | "hi" | "kn">("en");
   const [transcribing, setTranscribing] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [transcriptLines, setTranscriptLines] = useState<DemoLine[]>([]);
+  const [englishLines, setEnglishLines] = useState<DemoLine[]>([]);
   const [transcribeError, setTranscribeError] = useState<string | null>(null);
 
   // Step 4: Notes State
@@ -227,6 +229,7 @@ export function LessonStudio({
         subject,
         profile: "auto",
         useLlm: false, // We generate notes in the dedicated step 4
+        language: transcriptLanguage,
       });
 
       setAudioPath(resp.audio_path);
@@ -237,6 +240,12 @@ export function LessonStudio({
         end: l.end || 0,
       })) || [];
       setTranscriptLines(lines);
+      const enLines: DemoLine[] = resp.english_lines?.map((l: any) => ({
+        text: l.text,
+        start: l.start || 0,
+        end: l.end || 0,
+      })) || [];
+      setEnglishLines(enLines);
       setCurrentStep(4); // Go to transcript preview
     } catch (err) {
       setTranscribeError(messageOf(err));
@@ -258,6 +267,8 @@ export function LessonStudio({
       const resp = await createNotes({
         lines: transcriptLines,
         text: transcript,
+        language: transcriptLanguage,
+        english_lines: englishLines,
         images: encoded,
         image_observations: encoded.length ? [] : notesResult?.image_observations,
         title: lessonTitle,
@@ -489,6 +500,20 @@ export function LessonStudio({
             Provide the spoken audio recorded during today's classroom lecture. Choose between direct browser microphone recording or uploading an existing audio file.
           </p>
 
+          <div className="form-group" style={{ marginBottom: 16 }}>
+            <label htmlFor="studio-transcript-lang">Spoken Audio / Transcript Language</label>
+            <select
+              id="studio-transcript-lang"
+              className="form-select"
+              value={transcriptLanguage}
+              onChange={(e) => setTranscriptLanguage(e.target.value as "en" | "hi" | "kn")}
+            >
+              <option value="en">English (en)</option>
+              <option value="hi">Hindi — हिन्दी (hi) · Transcript in Hindi, Notes in English</option>
+              <option value="kn">Kannada — ಕನ್ನಡ (kn) · Transcript in Kannada, Notes in English</option>
+            </select>
+          </div>
+
           <div className="audio-mode-selector">
             <button
               type="button"
@@ -532,7 +557,7 @@ export function LessonStudio({
               </label>
             </div>
           ) : (
-            <AudioRecorder onRecordingComplete={handleRecordingComplete} />
+            <AudioRecorder onRecordingComplete={handleRecordingComplete} language={transcriptLanguage} />
           )}
 
           <div className="studio-step-actions"><button className="btn btn-primary" disabled={!selectedAudioFile} onClick={()=>setCurrentStep(3)}>Continue to transcription</button></div>
@@ -540,6 +565,20 @@ export function LessonStudio({
       )}
       {currentStep === 3 && (
         <div className="studio-step-card"><h3>Generate transcript</h3><p>{selectedAudioFile?.name}</p>
+          <div className="form-group" style={{ marginTop: 12, maxWidth: 420 }}>
+            <label htmlFor="studio-step3-lang">Transcript Language</label>
+            <select
+              id="studio-step3-lang"
+              className="form-select"
+              value={transcriptLanguage}
+              disabled={transcribing}
+              onChange={(e) => setTranscriptLanguage(e.target.value as "en" | "hi" | "kn")}
+            >
+              <option value="en">English (en)</option>
+              <option value="hi">Hindi — हिन्दी (hi) (Notes in English)</option>
+              <option value="kn">Kannada — ಕನ್ನಡ (kn) (Notes in English)</option>
+            </select>
+          </div>
           {transcribeError && (
             <div className="form-error-alert" style={{ marginTop: 16 }}>
               <WarningIcon width={16} height={16} />
@@ -580,7 +619,10 @@ export function LessonStudio({
             <div>
               <h3>Step 3: Verify Classroom Transcript</h3>
               <p className="tab-desc">
-                Transcribed locally using Faster-Whisper ASR. You may edit any technical terms or spoken words before generating notes.
+                Transcribed locally using Faster-Whisper ASR.{" "}
+                {transcriptLanguage !== "en"
+                  ? `Showing ${transcriptLanguage === "hi" ? "Hindi" : "Kannada"} transcript — structured study notes will be generated in English.`
+                  : "You may edit any technical terms or spoken words before generating notes."}
               </p>
             </div>
             <button
@@ -602,7 +644,7 @@ export function LessonStudio({
               className="form-textarea transcript-textarea"
               rows={12}
               value={transcript}
-              onChange={(e) => {setTranscript(e.target.value);setTranscriptLines([]);}}
+              onChange={(e) => {setTranscript(e.target.value);setTranscriptLines([]);setEnglishLines([]);}}
               placeholder="Spoken classroom transcript..."
             />
           </div>

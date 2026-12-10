@@ -20,6 +20,7 @@ Nothing here touches the network. Model loading lives behind :class:`LlmProvider
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
 import re
@@ -40,7 +41,77 @@ if TYPE_CHECKING:  # pragma: no cover
 logger = logging.getLogger(__name__)
 
 _WORD = re.compile(r"[a-z0-9][a-z0-9'\-]*")
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+_SENTENCE_END = re.compile(r"(?<=[.!?।])\s+")
+_INDIC_SCRIPT = re.compile(r"[\u0600-\u06FF\u0900-\u097F\u0C80-\u0CFF]")
+
+
+def contains_non_english_script(text: str) -> bool:
+    """Return True when text contains non-Latin scripts such as Devanagari, Kannada, or Urdu."""
+    return bool(_INDIC_SCRIPT.search(text or ""))
+
+
+def translate_lines_to_english(
+    lines: Sequence[TranscriptLine],
+    complete_fn: Any,
+    *,
+    source_language: str | None = None,
+    chunk_chars: int = 1600,
+) -> list[TranscriptLine]:
+    """Translate Hindi/Kannada transcript lines into clean academic English preserving timestamps."""
+    if not lines:
+        return []
+    lang_label = {"hi": "Hindi", "kn": "Kannada"}.get((source_language or "").lower(), "Hindi or Kannada")
+    translated: list[TranscriptLine] = []
+
+    batch: list[TranscriptLine] = []
+    batch_chars = 0
+
+    def _flush(items: list[TranscriptLine]) -> None:
+        if not items:
+            return
+        numbered = "\n".join(f"[{idx}] {item.text}" for idx, item in enumerate(items, 1))
+        prompt = (
+            f"Translate the following {lang_label} classroom transcript lines faithfully into clear academic English.\n"
+            "Keep the exact [N] prefix on each line, preserve numbers and technical terms accurately, "
+            "and output ONLY the translated lines with no commentary.\n\n"
+            f"{numbered}"
+        )
+        try:
+            raw = complete_fn(
+                [
+                    {"role": "system", "content": "You are a precise academic translator translating classroom lectures into English."},
+                    {"role": "user", "content": prompt},
+                ],
+                max_tokens=1024,
+                temperature=0.1,
+            )
+        except TypeError:
+            # Handle callable taking (messages, max_tokens) as used in classroom.local_model
+            raw = complete_fn([{"type": "text", "text": prompt}], 1024)
+        by_idx: dict[int, str] = {}
+        for row in str(raw or "").splitlines():
+            m = re.match(r"^\s*\[?(\d+)\]?[:.\s-]+(.+)$", row.strip())
+            if m:
+                by_idx[int(m.group(1))] = m.group(2).strip()
+        if not by_idx and str(raw or "").strip():
+            # Single paragraph fallback if numbering was omitted
+            cleaned = normalize_transcript(str(raw).strip())
+            if cleaned:
+                translated.append(TranscriptLine(text=cleaned, start=items[0].start, end=items[-1].end))
+            return
+        for idx, item in enumerate(items, 1):
+            en_text = normalize_transcript(by_idx.get(idx, ""))
+            if en_text:
+                translated.append(TranscriptLine(text=en_text, start=item.start, end=item.end))
+
+    for item in lines:
+        if batch and batch_chars + len(item.text) > chunk_chars:
+            _flush(batch)
+            batch, batch_chars = [], 0
+        batch.append(item)
+        batch_chars += len(item.text) + 1
+    _flush(batch)
+    return translated or list(lines)
 _DEFINITION = re.compile(
     r"^(?P<term>[A-Za-z][\w\s\-]{1,48}?)\s+"
     r"(?:is|are|means|refers to|is defined as|are defined as|is called|are called)\s+"
@@ -647,9 +718,18 @@ class NotesGenerator:
         *,
         title: str = "Lecture notes",
         syllabus: SyllabusContext | None = None,
+        source_language: str | None = None,
     ) -> NoteResult:
         started = time.perf_counter()
-        sentences = split_sentences(lines)
+        raw_text = " ".join(line.text for line in lines)
+        working_lines = lines
+        if self.llm and self.llm.available and self.settings.enabled and contains_non_english_script(raw_text):
+            working_lines = translate_lines_to_english(
+                lines,
+                self.llm.complete,
+                source_language=source_language,
+            )
+        sentences = split_sentences(working_lines)
         if not sentences:
             raise ValueError("No transcript sentences to summarise")
 
@@ -668,22 +748,25 @@ class NotesGenerator:
 
         if not self.settings.enabled:
             fallback = "LLM disabled in settings"
-        elif not self.llm.available:
+        elif not self.llm or not self.llm.available:
             fallback = self._unavailable_reason()
         else:
-            deadline = started + self.settings.budget_s
-            llm_points, summaries, llm_terms, dropped, fallback = self._rewrite(
-                selected, evidence, deadline, system_prompt
-            )
-            if llm_points:
-                used_llm = True
-                points = llm_points
-                # Prefer clean LLM-curated terms; never dilute them with noisy regex matches.
-                definitions = _dedupe_definitions(llm_terms)[:6] if llm_terms else []
-                summary = (
-                    self._merge_summaries(summaries, evidence, deadline, system_prompt)
-                    or summary
+            session_fn = getattr(self.llm, "session", None)
+            ctx = session_fn() if callable(session_fn) else contextlib.nullcontext()
+            with ctx:
+                deadline = time.perf_counter() + self.settings.budget_s
+                llm_points, summaries, llm_terms, dropped, fallback = self._rewrite(
+                    selected, evidence, deadline, system_prompt
                 )
+                if llm_points:
+                    used_llm = True
+                    points = llm_points
+                    # Prefer clean LLM-curated terms; never dilute them with noisy regex matches.
+                    definitions = _dedupe_definitions(llm_terms)[:6] if llm_terms else []
+                    summary = (
+                        self._merge_summaries(summaries, evidence, deadline, system_prompt)
+                        or summary
+                    )
 
         return NoteResult(
             title=title,
@@ -866,9 +949,6 @@ def generate_notes(
 
         text = " ".join(line.text for line in lines)
         syllabus = build_syllabus_context(text, class_level, subject)
-    if settings.enabled and (profile or settings.profile) in {"auto", "balanced"} and not settings.model_path:
-        from ila.classroom import classroom_notes
-        return classroom_notes(settings, lines, title, [], syllabus)
     return NotesGenerator.from_settings(settings, profile=profile).generate(
         lines, title=title, syllabus=syllabus
     )

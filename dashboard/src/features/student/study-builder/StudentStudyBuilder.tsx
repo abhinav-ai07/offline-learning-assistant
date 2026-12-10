@@ -2,7 +2,7 @@ import { useEffect, useState, type DragEvent, type ChangeEvent } from "react";
 import { getClassSubjects, studentTranscribeFile } from "../../../api";
 import { messageOf } from "../../../format";
 import { classroomImages } from "../../../shared/classroomImages";
-import { MathMarkdown } from "../../../shared/components/MathMarkdown";
+import { StudyDualWorkspace } from "../../../shared/components/StudyDualWorkspace";
 import type { AuthUser, StudentTranscribeResponse } from "../../../types";
 import { CpuIcon, ImageIcon, MicIcon, UploadIcon } from "../../../components/icons";
 
@@ -16,6 +16,7 @@ export function StudentStudyBuilder({ user }: StudentStudyBuilderProps) {
   const [subjects, setSubjects] = useState<{ code: string; name: string }[]>([]);
   const [subject, setSubject] = useState("all");
   const [topic, setTopic] = useState("");
+  const [language, setLanguage] = useState<"en" | "hi" | "kn">("en");
   const [mode, setMode] = useState<UploadMode>("audio");
   const [file, setFile] = useState<File | null>(null);
   const [images, setImages] = useState<File[]>([]);
@@ -82,13 +83,14 @@ export function StudentStudyBuilder({ user }: StudentStudyBuilderProps) {
       const response = await studentTranscribeFile(file, {
         subject: subject === "all" ? "auto" : subject,
         title: topic.trim() || undefined,
+        language,
         profile: "balanced",
         useLlm: true,
         images: await classroomImages(images),
       });
       setResult(response);
-      if (response.notes_error || !response.notes?.used_llm || !response.markdown) {
-        setError(response.notes_error || response.notes?.fallback_reason || "Qwen did not produce study notes.");
+      if (!response.markdown && response.notes_error) {
+        setError(response.notes_error);
       }
     } catch (cause) {
       setError(messageOf(cause));
@@ -140,6 +142,14 @@ export function StudentStudyBuilder({ user }: StudentStudyBuilderProps) {
             Chapter / Topic (Optional)
             <input disabled={busy} value={topic} onChange={(event) => setTopic(event.target.value)} placeholder="Auto-named from content if left blank"/>
           </label>
+          <label>
+            Transcript Language
+            <select disabled={busy} value={language} onChange={(event) => setLanguage(event.target.value as "en" | "hi" | "kn")}>
+              <option value="en">English (en)</option>
+              <option value="hi">Hindi — हिन्दी (hi) · Notes in English</option>
+              <option value="kn">Kannada — ಕನ್ನಡ (kn) · Notes in English</option>
+            </select>
+          </label>
         </div>
 
         <div className="builder-upload-modes" role="group" aria-label="Upload type">
@@ -181,12 +191,22 @@ export function StudentStudyBuilder({ user }: StudentStudyBuilderProps) {
         </button>
         {busy && <p className="builder-upload-message" role="status">Processing your recording and generating notes locally…</p>}
       </section>
-      {result && <section className="builder-input-card" aria-label="Study results">
-        <h2>{result.title}</h2>
-        <p>{result.subject_label} · {result.chapter_title}</p>
-        {result.notes?.used_llm && result.markdown && <MathMarkdown>{result.markdown}</MathMarkdown>}
-        <details><summary>View transcript</summary><p>{result.transcript}</p></details>
-      </section>}
+      {result && (
+        <StudyDualWorkspace
+          title={result.title}
+          subtitle={`${result.subject_label} · Chapter ${result.chapter_number}: ${result.chapter_title}`}
+          language={result.language || language}
+          transcript={result.transcript}
+          lines={result.lines}
+          englishTranscript={result.english_transcript}
+          englishLines={result.english_lines}
+          markdown={result.markdown}
+          usedLlm={Boolean(result.notes?.used_llm)}
+          notesError={result.notes_error}
+          durationS={result.duration_s}
+          transcriptFallback={result.asr?.transcript_fallback as string | undefined}
+        />
+      )}
     </div>
   );
 }

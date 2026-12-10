@@ -8,6 +8,7 @@ and a missing native extension must degrade to extractive notes, not crash.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import logging
 import threading
@@ -46,6 +47,7 @@ class LlamaCppProvider:
                     break
         self._model: Llama | None = None
         self._lock = threading.Lock()
+        self._active_complete: Any = None
 
     # ------------------------------------------------------------------ paths
     @property
@@ -140,6 +142,26 @@ class LlamaCppProvider:
         with self._lock:
             self._model = None
 
+    @contextlib.contextmanager
+    def session(self):
+        """Keep the local llama-server process warm across multiple prompts in one job."""
+        from ila.classroom import BINARY, local_model
+
+        if not BINARY.is_file():
+            yield
+            return
+        if not self.available:
+            raise RuntimeError(f"Missing or incomplete local model at {self.path}")
+        if self._active_complete is not None:
+            yield
+            return
+        with local_model(self.path.parent, False, self.path) as complete:
+            self._active_complete = complete
+            try:
+                yield
+            finally:
+                self._active_complete = None
+
     # --------------------------------------------------------------- inference
     def complete(
         self,
@@ -155,6 +177,10 @@ class LlamaCppProvider:
         if BINARY.is_file():
             if not self.available:
                 raise RuntimeError(f"Missing or incomplete local model at {self.path}")
+            if self._active_complete is not None:
+                return self._active_complete(
+                    None, max_tokens, messages=list(messages), temperature=temperature, stop=stops
+                )
             with local_model(self.path.parent, False, self.path) as complete:
                 return complete(
                     None, max_tokens, messages=list(messages), temperature=temperature, stop=stops

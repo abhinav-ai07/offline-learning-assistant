@@ -6,6 +6,7 @@ import {
   recordLessonActivity,
 } from "../../../api";
 import { MathMarkdown } from "../../../shared/components/MathMarkdown";
+import { StudyDualWorkspace } from "../../../shared/components/StudyDualWorkspace";
 import { messageOf } from "../../../format";
 import type { LessonDetail } from "../../../types";
 import {
@@ -30,7 +31,7 @@ interface StudentLessonViewProps {
   onStartQuiz: (lesson: LessonDetail) => void;
 }
 
-type LessonTab = "overview" | "transcript" | "notes" | "concepts" | "examples" | "quiz";
+type LessonTab = "overview" | "split" | "transcript" | "notes" | "concepts" | "examples" | "quiz";
 
 export function StudentLessonView({
   lessonId,studentKey,
@@ -80,6 +81,9 @@ export function StudentLessonView({
     if (tab === "transcript") {
       recordLessonActivity(lessonId, "transcript_read");
     } else if (tab === "notes") {
+      recordLessonActivity(lessonId, "notes_read");
+    } else if (tab === "split") {
+      recordLessonActivity(lessonId, "transcript_read");
       recordLessonActivity(lessonId, "notes_read");
     }
   };
@@ -236,6 +240,15 @@ export function StudentLessonView({
         <button
           type="button"
           role="tab"
+          aria-selected={activeTab === "split"}
+          className={`tab-btn ${activeTab === "split" ? "active" : ""}`}
+          onClick={() => handleTabChange("split")}
+        >
+          Transcript &amp; Notes
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={activeTab === "transcript"}
           className={`tab-btn ${activeTab === "transcript" ? "active" : ""}`}
           onClick={() => handleTabChange("transcript")}
@@ -328,6 +341,18 @@ export function StudentLessonView({
             </ol>
           </div>
         </div>
+      )}
+
+      {/* SPLIT VIEW: TRANSCRIPT & NOTES SIDE BY SIDE */}
+      {activeTab === "split" && (
+        <StudyDualWorkspace
+          title={lesson.title}
+          subtitle={`${lesson.subject.toUpperCase()} · Chapter ${lesson.chapter_number}: ${lesson.chapter_title}`}
+          transcript={lesson.transcript}
+          markdown={lesson.notes_markdown}
+          durationS={lesson.duration_s}
+          onDownloadNotes={handleDownloadNotes}
+        />
       )}
 
       {/* TAB 2: CLASS TRANSCRIPT */}

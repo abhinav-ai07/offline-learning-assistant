@@ -6,6 +6,7 @@ import { LiveTranscriptBox } from "./LiveTranscriptBox";
 interface AudioRecorderProps {
   onRecordingComplete: (audioFile: File, durationSeconds: number, liveLines?: DemoLine[]) => void;
   disabled?: boolean;
+  language?: "en" | "hi" | "kn";
 }
 
 function downsampleTo16k(input: Float32Array, inputRate: number): Float32Array {
@@ -26,7 +27,7 @@ function downsampleTo16k(input: Float32Array, inputRate: number): Float32Array {
   return out;
 }
 
-export function AudioRecorder({ onRecordingComplete, disabled }: AudioRecorderProps) {
+export function AudioRecorder({ onRecordingComplete, disabled, language = "en" }: AudioRecorderProps) {
   const [recordingState, setRecordingState] = useState<"idle" | "recording" | "paused">("idle");
   const [duration, setDuration] = useState<number>(0);
   const [error, setError] = useState<string | null>(null);
@@ -116,7 +117,7 @@ export function AudioRecorder({ onRecordingComplete, disabled }: AudioRecorderPr
       audioChunksRef.current = [];
 
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws/live-mic`);
+      const ws = new WebSocket(`${protocol}//${window.location.host}/ws/live-mic?language=${encodeURIComponent(language)}`);
       ws.binaryType = "arraybuffer";
       wsRef.current = ws;
 

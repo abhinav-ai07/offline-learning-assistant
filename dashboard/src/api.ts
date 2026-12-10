@@ -24,6 +24,8 @@ import type {
   StoredLectureNotesResponse,
   StudentOverview,
   StudentProgress,
+  AskChatSession,
+  ContextualFaqsResponse,
   StudentTranscribeResponse,
   SubjectInfo,
   SubjectTree,
@@ -84,6 +86,9 @@ export interface NotesRequest {
   image_observations?: string[];
   text?: string;
   lines: DemoLine[];
+  language?: string;
+  english_lines?: DemoLine[];
+  english_text?: string;
   title: string;
   class_level: number;
   subject: string;
@@ -129,6 +134,7 @@ export interface TranscribeOptions {
   subject: string;
   profile: string;
   useLlm: boolean;
+  language?: string;
 }
 
 export function transcribeFile(
@@ -141,6 +147,9 @@ export function transcribeFile(
   body.append("subject", options.subject);
   body.append("profile", options.profile);
   body.append("use_llm", String(options.useLlm));
+  if (options.language) {
+    body.append("language", options.language);
+  }
   return request<TranscribeResponse>("/api/transcribe", {
     method: "POST",
     body,
@@ -220,13 +229,16 @@ async function readNdjsonStream<T>(
 
 export function transcribeFileStream(
   file: File,
-  options: Pick<TranscribeOptions, "classLevel" | "subject">,
+  options: Pick<TranscribeOptions, "classLevel" | "subject" | "language">,
   callbacks: StreamTranscriptCallbacks = {},
 ): Promise<TranscribeResponse> {
   const body = new FormData();
   body.append("file", file);
   body.append("class_level", String(options.classLevel));
   body.append("subject", options.subject);
+  if (options.language) {
+    body.append("language", options.language);
+  }
   return readNdjsonStream<TranscribeResponse>("/api/transcribe/stream", body, callbacks);
 }
 
@@ -236,6 +248,7 @@ export interface StudentTranscribeOptions {
   profile?: string;
   useLlm?: boolean;
   title?: string;
+  language?: string;
   lines?: DemoLine[];
 }
 
@@ -251,6 +264,9 @@ export function studentTranscribeFile(
   body.append("use_llm", String(options.useLlm ?? true));
   if (options.title) {
     body.append("title", options.title);
+  }
+  if (options.language) {
+    body.append("language", options.language);
   }
   if (options.lines && options.lines.length > 0) {
     body.append("lines_json", JSON.stringify(options.lines));
@@ -275,10 +291,44 @@ export function studentTranscribeFileStream(
   if (options.title) {
     body.append("title", options.title);
   }
+  if (options.language) {
+    body.append("language", options.language);
+  }
   if (options.lines && options.lines.length > 0) {
     body.append("lines_json", JSON.stringify(options.lines));
   }
   return readNdjsonStream<StudentTranscribeResponse>("/api/student/transcribe/stream", body, callbacks);
+}
+
+export function getStudentAskFaqs(
+  subject: string,
+  chapterNumber?: number | null,
+): Promise<ContextualFaqsResponse> {
+  const params = new URLSearchParams({ subject });
+  if (chapterNumber != null) {
+    params.set("chapter_number", String(chapterNumber));
+  }
+  return request<ContextualFaqsResponse>(`/api/student/ask-faqs?${params.toString()}`);
+}
+
+export function listStudentAskChats(): Promise<AskChatSession[]> {
+  return request<AskChatSession[]>("/api/student/ask-chats");
+}
+
+export function saveStudentAskChat(
+  payload: Omit<AskChatSession, "updated_at">,
+): Promise<AskChatSession> {
+  return request<AskChatSession>("/api/student/ask-chats", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteStudentAskChat(chatId: string): Promise<{ status: string }> {
+  return request<{ status: string }>(`/api/student/ask-chats/${encodeURIComponent(chatId)}`, {
+    method: "DELETE",
+  });
 }
 
 export interface NcertNoteItem {

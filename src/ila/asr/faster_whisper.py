@@ -10,11 +10,35 @@ import numpy as np
 
 from ila.asr.base import AsrInfo, TranscriptResult
 from ila.config import AsrSettings
+from ila.text import clean_asr_segment
 
 if TYPE_CHECKING:  # pragma: no cover
     from faster_whisper import WhisperModel
 
 logger = logging.getLogger(__name__)
+
+
+MULTILINGUAL_LANGUAGES = frozenset({"hi", "kn"})
+SUPPORTED_LANGUAGES = frozenset({"en", "hi", "kn"})
+
+
+def resolve_asr_model(configured_model: str, language: str | None, model_dir: str | Path | None = None) -> str:
+    """Choose a multilingual Whisper checkpoint automatically when non-English speech is requested."""
+    normalized = (configured_model or "base.en").strip()
+    lang = (language or "").strip().lower() or None
+    if lang == "en":
+        return normalized
+    if lang is None or lang in MULTILINGUAL_LANGUAGES or normalized.endswith(".en"):
+        # English-only ".en" models cannot output Devanagari (Hindi) or Kannada scripts.
+        candidate = normalized[:-3] if normalized.endswith(".en") else normalized
+        if model_dir is not None:
+            root = Path(model_dir).expanduser()
+            small_dir = root / "models--Systran--faster-whisper-small"
+            cand_dir = root / f"models--Systran--faster-whisper-{candidate}"
+            if small_dir.is_dir() and not cand_dir.is_dir():
+                return "small"
+        return candidate or "base"
+    return normalized
 
 
 def _cuda_available() -> bool:
@@ -117,6 +141,7 @@ class FasterWhisperProvider:
         *,
         initial_prompt: str | None = None,
         language: str | None = None,
+        task: str = "transcribe",
     ) -> TranscriptResult:
         settings = self._settings
         samples = np.ascontiguousarray(audio, dtype=np.float32).reshape(-1)
@@ -126,7 +151,11 @@ class FasterWhisperProvider:
         segments, info = self._model.transcribe(
             samples,
             language=language if language is not None else settings.language,
+            task=task,
             beam_size=settings.beam_size,
+            repetition_penalty=1.18,
+            no_repeat_ngram_size=4,
+            compression_ratio_threshold=2.2,
             initial_prompt=initial_prompt or None,
             condition_on_previous_text=False,
             vad_filter=False,  # segmentation already happened upstream
@@ -134,11 +163,16 @@ class FasterWhisperProvider:
             word_timestamps=False,
         )
 
+        target_lang = language if language is not None else settings.language
         texts: list[str] = []
         logprobs: list[float] = []
         no_speech: list[float] = []
         for segment in segments:
-            text = segment.text.strip()
+            text = clean_asr_segment(
+                segment.text,
+                language="en" if task == "translate" else target_lang,
+                compression_ratio=float(getattr(segment, "compression_ratio", 0.0)),
+            )
             if text:
                 texts.append(text)
             logprobs.append(float(segment.avg_logprob))
@@ -158,6 +192,7 @@ class FasterWhisperProvider:
         *,
         initial_prompt: str | None = None,
         language: str | None = None,
+        task: str = "transcribe",
         final: bool = True,
     ) -> TranscriptResult:
         """Optimized single-window decode for real-time mic streaming.
@@ -175,10 +210,15 @@ class FasterWhisperProvider:
             samples = samples[-16_000 * 12 :]
 
         beam = min(settings.beam_size, 3) if final else 1
+        target_lang = language if language is not None else settings.language
         segments, info = self._model.transcribe(
             samples,
-            language=language if language is not None else settings.language,
+            language=target_lang,
+            task=task,
             beam_size=beam,
+            repetition_penalty=1.18,
+            no_repeat_ngram_size=4,
+            compression_ratio_threshold=2.2,
             initial_prompt=initial_prompt or None,
             condition_on_previous_text=False,
             vad_filter=True,
@@ -191,7 +231,11 @@ class FasterWhisperProvider:
         logprobs: list[float] = []
         no_speech: list[float] = []
         for segment in segments:
-            text = segment.text.strip()
+            text = clean_asr_segment(
+                segment.text,
+                language="en" if task == "translate" else target_lang,
+                compression_ratio=float(getattr(segment, "compression_ratio", 0.0)),
+            )
             if text:
                 texts.append(text)
             logprobs.append(float(segment.avg_logprob))
@@ -211,6 +255,7 @@ class FasterWhisperProvider:
         *,
         batch_size: int = 8,
         language: str | None = None,
+        task: str = "transcribe",
     ) -> tuple[list[tuple[str, float, float]], float]:
         """Transcribe an uploaded audio/video file on CPU in parallel VAD batches."""
         from faster_whisper import BatchedInferencePipeline
@@ -225,12 +270,22 @@ class FasterWhisperProvider:
             self._batched = BatchedInferencePipeline(model=self._model)
 
         settings = self._settings
+        target_lang = language if language is not None else settings.language
         segments, _ = self._batched.transcribe(
             samples,
-            language=language if language is not None else settings.language,
+            language=target_lang,
+            task=task,
             beam_size=settings.beam_size,
             batch_size=max(1, batch_size),
+            repetition_penalty=1.18,
+            no_repeat_ngram_size=4,
+            compression_ratio_threshold=2.2,
             vad_filter=True,
+            vad_parameters={
+                "min_silence_duration_ms": 250,
+                "speech_pad_ms": 150,
+                "max_speech_duration_s": 12,
+            },
             without_timestamps=False,
             word_timestamps=False,
             condition_on_previous_text=False,
@@ -239,13 +294,19 @@ class FasterWhisperProvider:
         )
 
         lines: list[tuple[str, float, float]] = []
+        filter_lang = "en" if task == "translate" else target_lang
         for segment in segments:
-            text = segment.text.strip()
-            if not text:
-                continue
             no_speech = float(getattr(segment, "no_speech_prob", 0.0))
             avg_logprob = float(getattr(segment, "avg_logprob", 0.0))
             if no_speech >= settings.no_speech_threshold and avg_logprob <= settings.logprob_threshold:
+                continue
+            compression_ratio = float(getattr(segment, "compression_ratio", 0.0))
+            text = clean_asr_segment(
+                segment.text,
+                language=filter_lang,
+                compression_ratio=compression_ratio,
+            )
+            if not text:
                 continue
             lines.append((text, round(float(segment.start), 2), round(float(segment.end), 2)))
 

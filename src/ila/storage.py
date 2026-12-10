@@ -263,6 +263,19 @@ CREATE TABLE IF NOT EXISTS doubt_faqs (
 CREATE INDEX IF NOT EXISTS idx_doubts_teacher ON student_doubts(teacher_id,class_level,section,subject);
 CREATE INDEX IF NOT EXISTS idx_doubts_student ON student_doubts(student_id);
 
+CREATE TABLE IF NOT EXISTS ask_chats (
+    id TEXT PRIMARY KEY,
+    student_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    subject TEXT NOT NULL,
+    chapter_number INTEGER,
+    chapter_title TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    messages_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ask_chats_student ON ask_chats(student_id, updated_at DESC);
+
 CREATE TABLE IF NOT EXISTS notifications (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -2896,7 +2909,7 @@ class Storage:
                     AND s.code=d.subject)""")
         with self._connection() as conn:
             return [dict(row) for row in conn.execute(f"""
-                SELECT f.doubt_id,f.question,f.answer,f.published_at,d.subject,d.chapter,
+                SELECT f.doubt_id,f.question,f.answer,f.published_at,d.subject,d.chapter_number,d.chapter,
                        d.class_level,d.section,u.full_name AS teacher_name
                 FROM doubt_faqs f JOIN student_doubts d ON d.id=f.doubt_id
                 JOIN main.users u ON u.id=d.teacher_id WHERE f.published=1 AND {scope}
@@ -3198,3 +3211,86 @@ class Storage:
             if cursor.rowcount:
                 connection.execute("DELETE FROM auth_sessions WHERE user_id = ?", (user_id,))
             return cursor.rowcount > 0
+
+    # ---------------------------------------------------------------- ask_chats history
+    def list_ask_chats(self, student_id: str, limit: int = 30) -> list[dict[str, Any]]:
+        with self._connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, subject, chapter_number, chapter_title, title,
+                       messages_json, created_at, updated_at
+                FROM ask_chats
+                WHERE student_id = ?
+                ORDER BY updated_at DESC, rowid DESC
+                LIMIT ?
+                """,
+                (student_id, limit),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["messages"] = json.loads(item.pop("messages_json") or "[]")
+            except Exception:
+                item["messages"] = []
+            out.append(item)
+        return out
+
+    def upsert_ask_chat(
+        self,
+        *,
+        student_id: str,
+        chat_id: str,
+        subject: str,
+        chapter_number: int | None,
+        chapter_title: str,
+        title: str,
+        messages: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        now = _now()
+        clean_title = " ".join(title.split())[:120] or "Doubt conversation"
+        payload = json.dumps(messages, ensure_ascii=False)
+        with self._connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO ask_chats
+                    (id, student_id, subject, chapter_number, chapter_title, title, messages_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    subject = excluded.subject,
+                    chapter_number = excluded.chapter_number,
+                    chapter_title = excluded.chapter_title,
+                    title = excluded.title,
+                    messages_json = excluded.messages_json,
+                    updated_at = excluded.updated_at
+                WHERE ask_chats.student_id = excluded.student_id
+                """,
+                (
+                    chat_id,
+                    student_id,
+                    subject,
+                    chapter_number,
+                    chapter_title,
+                    clean_title,
+                    payload,
+                    now,
+                    now,
+                ),
+            )
+        return {
+            "id": chat_id,
+            "subject": subject,
+            "chapter_number": chapter_number,
+            "chapter_title": chapter_title,
+            "title": clean_title,
+            "messages": messages,
+            "updated_at": now,
+        }
+
+    def delete_ask_chat(self, student_id: str, chat_id: str) -> bool:
+        with self._connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM ask_chats WHERE id = ? AND student_id = ?",
+                (chat_id, student_id),
+            )
+            return cur.rowcount > 0

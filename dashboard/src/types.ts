@@ -3,6 +3,8 @@ export interface AsrInfo {
   model: string;
   device: string;
   compute_type: string;
+  language?: string;
+  transcript_fallback?: string;
 }
 
 export interface ChapterSummary {
@@ -175,10 +177,15 @@ export interface StoredLectureNotesResponse {
   created_at?: string;
 }
 
+export type TranscriptLanguage = "en" | "hi" | "kn";
+
 export interface TranscribeResponse {
   audio_path?: string;
   lines: DemoLine[];
   transcript: string;
+  language?: string;
+  english_lines?: DemoLine[];
+  english_transcript?: string;
   duration_s: number;
   asr: AsrInfo;
   notes: NotesResult | null;
@@ -898,4 +905,43 @@ export interface TeacherImprovementTracking {
     count: number;
     avg_score: number;
   }[];
+}
+
+export interface ContextualFaqItem {
+  id: string;
+  question: string;
+  answer: string;
+  chapter?: string;
+  chapter_number?: string | number;
+  teacher_name?: string;
+  published_at?: string;
+  source?: string;
+}
+
+export interface ContextualFaqsResponse {
+  class_level: number;
+  subject: string;
+  chapter_number: number | null;
+  chapter_title: string | null;
+  chapter_faqs: ContextualFaqItem[];
+  general_faqs: ContextualFaqItem[];
+}
+
+export interface AskChatMessageItem {
+  id: string;
+  sender: "student" | "ila";
+  text: string;
+  sources?: any[];
+  engine?: string;
+  timestamp: string;
+}
+
+export interface AskChatSession {
+  id: string;
+  subject: string;
+  chapter_number: number | null;
+  chapter_title: string;
+  title: string;
+  messages: AskChatMessageItem[];
+  updated_at: string;
 }

@@ -50,4 +50,5 @@ class AsrProvider(Protocol):
         *,
         initial_prompt: str | None = None,
         language: str | None = None,
+        task: str = "transcribe",
     ) -> TranscriptResult: ...

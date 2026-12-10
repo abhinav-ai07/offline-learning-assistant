@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { getStudentSubjectsTree } from "../../../api";
+import { getStudentAskFaqs, getStudentSubjectsTree } from "../../../api";
 import { subscribeRealtime } from "../../../realtime";
 import { messageOf } from "../../../format";
-import type { AuthUser, SubjectTree } from "../../../types";
+import type { AuthUser, ContextualFaqItem, SubjectTree } from "../../../types";
+import { MathMarkdown } from "../../../shared/components/MathMarkdown";
 import {
   BookIcon,
   CheckCircleIcon,
@@ -36,6 +37,9 @@ export function MySubjects({ user, onSelectLesson }: MySubjectsProps) {
   const [subjectsTree, setSubjectsTree] = useState<SubjectTree[]>([]);
   const [selectedSubject, setSelectedSubject] = useState<string | null>(null);
   const [activeContentTab, setActiveContentTab] = useState<"lectures" | "faq">("lectures");
+  const [selectedFaqChapter, setSelectedFaqChapter] = useState<number | null>(null);
+  const [chapterFaqs, setChapterFaqs] = useState<ContextualFaqItem[]>([]);
+  const [generalFaqs, setGeneralFaqs] = useState<ContextualFaqItem[]>([]);
 
   useEffect(() => {
     let isMounted = true;
@@ -74,6 +78,21 @@ export function MySubjects({ user, onSelectLesson }: MySubjectsProps) {
   const lessons = useMemo(() => activeSubject?.chapters.flatMap((chapter) =>
     chapter.lessons.map((lesson) => ({ lesson, chapterTitle: chapter.title })),
   ) || [], [activeSubject]);
+
+  useEffect(() => {
+    if (!activeSubject) return;
+    let live = true;
+    getStudentAskFaqs(activeSubject.subject_code, selectedFaqChapter)
+      .then((res) => {
+        if (!live) return;
+        setChapterFaqs(res.chapter_faqs || []);
+        setGeneralFaqs(res.general_faqs || []);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [activeSubject?.subject_code, selectedFaqChapter]);
   if (loading) {
     return <div className="portal-loading-state"><div className="spinner" /><p>Loading your subjects...</p></div>;
   }
@@ -109,6 +128,7 @@ export function MySubjects({ user, onSelectLesson }: MySubjectsProps) {
             className={`subject-chip-btn${activeSubject?.subject_code === subject.subject_code ? " active" : ""}`}
             onClick={() => {
               setSelectedSubject(subject.subject_code);
+              setSelectedFaqChapter(null);
               setActiveContentTab("lectures");
             }}
           >
@@ -140,7 +160,7 @@ export function MySubjects({ user, onSelectLesson }: MySubjectsProps) {
               <span className="student-tab-play">▶</span> Published Lectures ({activeSubject.published_lecture_count})
             </button>
             <button type="button" role="tab" aria-selected={activeContentTab === "faq"} className={activeContentTab === "faq" ? "active" : ""} onClick={() => setActiveContentTab("faq")}>
-              <BookIcon width={16} height={16} /> FAQ ({activeSubject.faq_count})
+              <BookIcon width={16} height={16} /> FAQ ({Math.max(activeSubject.faq_count, chapterFaqs.length + generalFaqs.length)})
             </button>
           </div>
 
@@ -169,14 +189,70 @@ export function MySubjects({ user, onSelectLesson }: MySubjectsProps) {
             </div>
           ) : (
             <div className="student-study-material-list">
-              {activeSubject.faq_count === 0 ? (
+              <div className="faq-chapter-filter-bar">
+                <label>
+                  Filter FAQs by Chapter
+                  <select
+                    className="form-select"
+                    value={selectedFaqChapter ?? ""}
+                    onChange={(e) => setSelectedFaqChapter(e.target.value ? Number(e.target.value) : null)}
+                  >
+                    <option value="">All Chapters &amp; General FAQs</option>
+                    {activeSubject.chapters.map((ch) => (
+                      <option key={ch.chapter_number} value={ch.chapter_number}>
+                        Chapter {ch.chapter_number}: {ch.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              {selectedFaqChapter !== null && chapterFaqs.length > 0 && (
+                <div className="subject-faq-subsection">
+                  <h4>Chapter {selectedFaqChapter} FAQs</h4>
+                  {chapterFaqs.map((f) => (
+                    <details className="doubt-card" key={f.id}>
+                      <summary>{f.question}</summary>
+                      <div style={{ marginTop: 8 }}>
+                        <MathMarkdown className="quiz-markdown">{f.answer}</MathMarkdown>
+                      </div>
+                      <small>{f.chapter || `Chapter ${selectedFaqChapter}`} · {f.source || "Chapter FAQ"}{f.teacher_name ? ` · ${f.teacher_name}` : ""}</small>
+                    </details>
+                  ))}
+                </div>
+              )}
+
+              {activeSubject.faq_count > 0 && selectedFaqChapter === null && (
+                <div className="subject-faq-subsection">
+                  <h4>Teacher Published FAQs</h4>
+                  {activeSubject.faqs.map((f) => (
+                    <details className="doubt-card" key={f.doubt_id}>
+                      <summary>{f.question}</summary>
+                      <p>{f.answer}</p>
+                      <small>{f.chapter} · {f.teacher_name} · {f.published_at}</small>
+                    </details>
+                  ))}
+                </div>
+              )}
+
+              {generalFaqs.length > 0 && (
+                <div className="subject-faq-subsection">
+                  <h4>General {activeSubject.subject_name} FAQs</h4>
+                  {generalFaqs.map((f) => (
+                    <details className="doubt-card" key={f.id}>
+                      <summary>{f.question}</summary>
+                      <div style={{ marginTop: 8 }}>
+                        <MathMarkdown className="quiz-markdown">{f.answer}</MathMarkdown>
+                      </div>
+                      <small>{f.source || "General FAQ"}{f.chapter ? ` · ${f.chapter}` : ""}</small>
+                    </details>
+                  ))}
+                </div>
+              )}
+
+              {activeSubject.faq_count === 0 && chapterFaqs.length === 0 && generalFaqs.length === 0 && (
                 <div className="empty-state-card"><p>No FAQs published for this subject yet.</p></div>
-              ) : activeSubject.faqs.map(f => (
-                <details className="doubt-card" key={f.doubt_id}>
-                  <summary>{f.question}</summary><p>{f.answer}</p>
-                  <small>{f.chapter} · {f.teacher_name} · {f.published_at}</small>
-                </details>
-              ))}
+              )}
             </div>
           )}
         </section>
