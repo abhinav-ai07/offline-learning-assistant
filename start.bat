@@ -1,6 +1,9 @@
 @echo off
 setlocal
 cd /d "%~dp0"
+rem Use project-local storage/models only (no %USERPROFILE%\.ila)
+set "ILA_HOME=%~dp0.ila"
+if not defined ILA_ASR__MODEL_DIR set "ILA_ASR__MODEL_DIR=%ILA_HOME%\models"
 title Offline Intelligent Learning Assistant (ILA) - Server
 
 if exist ".venv\Scripts\python.exe" (

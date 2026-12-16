@@ -27,7 +27,21 @@ def ila_home() -> Path:
     override = os.environ.get("ILA_HOME")
     if override:
         return Path(override).expanduser()
-    candidate = Path.home() / ".ila"
+
+    project_ila = Path(__file__).resolve().parents[2] / ".ila"
+    global_ila = Path.home() / ".ila"
+
+    def _has_models(root: Path) -> bool:
+        model_dir = root / "models"
+        if not model_dir.is_dir():
+            return False
+        return any(p.name.startswith("models--") or p.suffix == ".gguf" for p in model_dir.iterdir())
+
+    # Prefer project-local .ila when it already has models (portable installs).
+    if _has_models(project_ila) and not _has_models(global_ila):
+        return project_ila
+
+    candidate = global_ila
     try:
         candidate.mkdir(parents=True, exist_ok=True)
         test_file = candidate / ".write_test"
@@ -35,9 +49,8 @@ def ila_home() -> Path:
         test_file.unlink(missing_ok=True)
         return candidate
     except Exception:
-        fallback = Path(__file__).resolve().parents[2] / ".ila"
-        fallback.mkdir(parents=True, exist_ok=True)
-        return fallback
+        project_ila.mkdir(parents=True, exist_ok=True)
+        return project_ila
 
 
 def default_model_dir() -> Path:

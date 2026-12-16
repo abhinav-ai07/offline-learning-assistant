@@ -24,6 +24,9 @@ chcp 65001 >nul
 setlocal enabledelayedexpansion
 
 set "PATH=%USERPROFILE%\.local\bin;%USERPROFILE%\.cargo\bin;%LOCALAPPDATA%\uv;%PATH%"
+rem Use project-local storage/models only (no %USERPROFILE%\.ila)
+if not defined ILA_HOME set "ILA_HOME=%~dp0.ila"
+if not defined ILA_ASR__MODEL_DIR set "ILA_ASR__MODEL_DIR=%ILA_HOME%\models"
 
 echo ===============================================================================
 echo   OFFLINE INTELLIGENT LEARNING ASSISTANT (ILA)
@@ -165,8 +168,8 @@ echo [+] Core dependencies and virtual environment ready.
 echo [*] Checking on-device LLM model...
 set "MODEL_FOUND=0"
 
-if exist models\llm\*.gguf set "MODEL_FOUND=1"
-if exist %USERPROFILE%\.ila\models\llm\*.gguf set "MODEL_FOUND=1"
+if exist "%ILA_HOME%\models\llm\*.gguf" set "MODEL_FOUND=1"
+if exist "models\llm\*.gguf" set "MODEL_FOUND=1"
 
 if "!MODEL_FOUND!"=="1" goto :model_ready
 

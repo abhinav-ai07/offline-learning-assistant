@@ -7,6 +7,10 @@
 $ErrorActionPreference = "Continue"
 Set-Location -Path $PSScriptRoot
 
+# Use project-local storage/models only (no %USERPROFILE%\.ila)
+if (-not $env:ILA_HOME) { $env:ILA_HOME = Join-Path $PSScriptRoot ".ila" }
+if (-not $env:ILA_ASR__MODEL_DIR) { $env:ILA_ASR__MODEL_DIR = Join-Path $env:ILA_HOME "models" }
+
 Write-Host "===============================================================================" -ForegroundColor Cyan
 Write-Host "  OFFLINE INTELLIGENT LEARNING ASSISTANT (ILA)" -ForegroundColor Cyan
 Write-Host "  On-Device NCERT Class 10 Master Notes & Live Lecture Transcription" -ForegroundColor Cyan
@@ -95,7 +99,6 @@ Write-Host "[+] Dependencies installed." -ForegroundColor Green
 # 4. Prepare the verified offline classroom components.
 & ".venv\Scripts\python.exe" scripts/setup_classroom.py
 if ($LASTEXITCODE -ne 0) { throw "Classroom model setup failed" }
-if (-not $env:ILA_ASR__MODEL_DIR) { $env:ILA_ASR__MODEL_DIR = Join-Path $PSScriptRoot ".ila/models" }
 & ".venv\Scripts\python.exe" -m ila download-model base.en
 if ($LASTEXITCODE -ne 0) { throw "Whisper setup failed" }
 
