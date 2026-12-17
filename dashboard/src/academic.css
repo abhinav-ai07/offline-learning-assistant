@@ -1266,3 +1266,79 @@ html,body,#root {height:auto;min-height:100%;overflow:visible}
   .study-dual-grid.is-split {grid-template-columns:minmax(0,1fr)}
   .study-window-card {max-height:560px}
 }
+
+/* ===== Doubt & Question Center: wide centered chat + small teacher side panel =====
+   .ask-workspace-grid (history + chat card) is the outer grid item in the main
+   column; the teacher panel is the narrow right column. */
+[data-portal="student"] .ask-ila-card .chat-messages-scroll-area { min-height: 420px; }
+/* card sits beside the history sidebar in the inner grid (older rule pins it to column 1) */
+[data-portal="student"] .student-doubt-center .ask-workspace-grid .ask-ila-card { grid-column: 2; }
+@media (min-width: 1151px) {
+  [data-portal="student"] .student-doubt-center {
+    grid-template-columns: minmax(0, 1fr) 340px;
+    max-width: 1520px;
+    gap: 22px 24px;
+  }
+  [data-portal="student"] .student-doubt-center .ask-workspace-grid {
+    grid-column: 1;
+    grid-row: 2;
+    grid-template-columns: 260px minmax(0, 1fr);
+    width: 100%;
+    min-width: 0;
+  }
+  [data-portal="student"] .student-doubt-center .ask-history-sidebar {
+    position: sticky;
+    top: 16px;
+    max-height: calc(100vh - 140px);
+  }
+  [data-portal="student"] .student-teacher-card {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: start;
+    position: sticky;
+    top: 16px;
+  }
+  [data-portal="student"] .student-teacher-card .doubt-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  [data-portal="student"] .student-teacher-card .doubt-form label,
+  [data-portal="student"] .student-teacher-card .doubt-form .student-doubt-error,
+  [data-portal="student"] .student-teacher-card .doubt-form button { grid-column: 1; }
+  /* FAQs: small side section under the teacher panel (right rail) */
+  [data-portal="student"] .student-doubt-center .ask-faq-section {
+    grid-column: 2;
+    grid-row: 3;
+    width: auto;
+    max-width: none;
+    margin: 0;
+    padding: 16px;
+  }
+  [data-portal="student"] .student-doubt-center .ask-faq-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 1150px) and (min-width: 901px) {
+  [data-portal="student"] .student-doubt-center {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 1100px;
+  }
+  [data-portal="student"] .student-doubt-center .ask-workspace-grid {
+    grid-column: 1;
+    grid-template-columns: 240px minmax(0, 1fr);
+    min-width: 0;
+  }
+  [data-portal="student"] .student-teacher-card { grid-column: 1; }
+  [data-portal="student"] .student-doubt-center .ask-faq-section {
+    grid-column: 1 / -1;
+    width: 100%;
+    margin-inline: auto;
+  }
+}
+@media (max-width: 900px) {
+  [data-portal="student"] .student-doubt-center .ask-workspace-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  [data-portal="student"] .student-doubt-center .ask-workspace-grid .ask-ila-card { grid-column: 1; }
+  [data-portal="student"] .student-doubt-center .ask-history-sidebar,
+  [data-portal="student"] .student-doubt-center .ask-faq-section { grid-column: 1; }
+}

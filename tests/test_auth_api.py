@@ -43,8 +43,11 @@ def test_managed_account_and_roles(school):
     response.raise_for_status()
     assert response.json()["user"]["full_name"] == "School Member"
     assert school.get("/api/auth/me").json()["user"]["section"] == "A"
-    assert school.get("/api/admin/school").status_code == 403
-    assert school.get("/api/teacher/overview").status_code == 403
+    # Per-portal sessions coexist: the admin cookie still works in this jar,
+    # but the student's own credentials must not reach admin/teacher APIs.
+    student_auth = {"Authorization": "Bearer " + response.json()["token"]}
+    assert school.get("/api/admin/school", headers=student_auth).status_code == 403
+    assert school.get("/api/teacher/overview", headers=student_auth).status_code == 403
     assert school.get("/api/student/progress").status_code == 200
     assert school.get("/api/students/member/gaps").status_code == 200
     assert school.get("/api/students/other/gaps").status_code == 403

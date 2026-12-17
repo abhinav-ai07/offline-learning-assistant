@@ -117,7 +117,8 @@ export function AudioRecorder({ onRecordingComplete, disabled, language = "en" }
       audioChunksRef.current = [];
 
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws/live-mic?language=${encodeURIComponent(language)}`);
+      const portal = window.location.pathname.startsWith("/student") ? "student" : "teacher";
+      const ws = new WebSocket(`${protocol}//${window.location.host}/ws/live-mic?language=${encodeURIComponent(language)}&portal=${portal}`);
       ws.binaryType = "arraybuffer";
       wsRef.current = ws;
 

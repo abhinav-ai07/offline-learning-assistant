@@ -36,6 +36,60 @@ from ila.storage import Storage
 
 QuizKind = Literal["mcq", "short"]
 
+_CONCEPT_STOPWORDS = frozenset(
+    "the a an and or of to in is are was were be been being for with on at by from as it its "
+    "this that these those which who whom what when where why how does do did done can could "
+    "find calculate give explain define state write mention name list complete following statement "
+    "ncert chapter question answer option correct true false about into between among during "
+    "using used use based given value values example examples figure shown below above".split()
+)
+
+
+def infer_concept(question: QuizQuestion) -> str:
+    """Derive a fine-grained concept label (e.g. 'Aerobic Respiration') for a question.
+
+    Banks only carry chapter-level topics, so mastery/gaps need a concept derived
+    from the question itself: explicit keywords first, else the most distinctive
+    content terms across prompt + answer + explanation.
+    """
+    if question.concept:
+        return question.concept
+    for kw in question.keywords:
+        kw = kw.strip()
+        if len(kw) >= 4 and kw.lower() not in _CONCEPT_STOPWORDS:
+            return kw.title() if kw.islower() else kw
+    counts: dict[str, int] = {}
+    for text, weight in ((question.prompt, 1), (question.answer, 2), (question.explanation, 1)):
+        for tok in tokenize(text or ""):
+            if len(tok) < 4 or tok in _CONCEPT_STOPWORDS or tok.isdigit():
+                continue
+            counts[tok] = counts.get(tok, 0) + weight
+    if not counts:
+        return question.topic
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], -len(kv[0]), kv[0]))
+    return " ".join(word for word, _ in ranked[:2]).title()
+
+
+def concept_of(question: QuizQuestion) -> str:
+    return question.concept or infer_concept(question)
+
+
+def mastery_key(question: QuizQuestion) -> str:
+    """Storage key for mastery: 'Chapter Title :: Concept' (legacy rows are chapter-only)."""
+    chapter = (question.chapter_title or question.topic or "General").strip()
+    concept = concept_of(question)
+    if not concept or concept.lower() == chapter.lower():
+        return chapter
+    return f"{chapter} :: {concept}"
+
+
+def split_mastery_key(key: str) -> tuple[str, str]:
+    """(chapter, concept) for a mastery topic key; legacy keys are chapter-only."""
+    if "::" in key:
+        chapter, concept = (part.strip() for part in key.split("::", 1))
+        return chapter, concept or chapter
+    return key, key
+
 _DEFINITION = re.compile(
     r"^(?P<term>[A-Za-z][\w\s'\-]{1,52}?)\s+"
     r"(?P<verb>is|are|means|refers to|is defined as|are defined as)\s+"
@@ -97,6 +151,7 @@ class QuizQuestion:
     options: tuple[str, ...] = ()
     answer_index: int | None = None
     keywords: tuple[str, ...] = ()
+    concept: str = ""
 
     def public(self) -> dict[str, Any]:
         """The learner-facing view; the correct answer stays on the server."""
@@ -107,6 +162,7 @@ class QuizQuestion:
             "options": list(self.options),
             "difficulty": self.difficulty,
             "topic": self.topic,
+            "concept": self.concept or infer_concept(self),
             "chapter_number": self.chapter_number,
             "chapter_title": self.chapter_title,
             "source": self.source,
@@ -142,6 +198,7 @@ class QuizQuestion:
             options=tuple(payload.get("options") or ()),
             answer_index=payload.get("answer_index"),
             keywords=tuple(payload.get("keywords") or ()),
+            concept=str(payload.get("concept") or ""),
         )
 
 

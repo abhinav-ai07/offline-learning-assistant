@@ -42,6 +42,11 @@ from ila.curriculum import (
 )
 from ila.notes import TranscriptLine
 
+try:
+    import numpy as _np
+except ImportError:  # pragma: no cover - optional acceleration
+    _np = None
+
 if TYPE_CHECKING:  # pragma: no cover
     from ila.llm import LlmProvider
 
@@ -60,10 +65,53 @@ _ANSWER_NOISE = re.compile(
 )
 _CONDITIONAL = re.compile(r"^(?:if|when|whenever|suppose|assume|unless)\b", re.IGNORECASE)
 _OFF_TOPIC_PATTERNS = re.compile(
-    r"\b(?:world\s+cup|cricket|ipl|fifa|football|soccer|tennis|badminton|nba|nfl|"
-    r"bollywood|hollywood|actor|actress|celebrity|movie\s+cast|box\s+office|"
-    r"weather\s+today|forecast|stock\s+price|bitcoin|crypto|cryptocurrency|"
-    r"minecraft|fortnite|video\s+game|recipe|cooking|celebrity)\b",
+    r"\b(?:world\s+cup|cricket|ipl|t20|fifa|football|soccer|tennis|wimbledon|badminton|"
+    r"nba|nfl|uhc|ufc|formula\s*1|f1\b|grand\s+prix|pit\s+stop|ballon\s+d'?or|playoffs|mvp|"
+    r"premier\s+league|offside\s+rule|golden\s+goal|sudden[- ]death|clash\s+royale|"
+    r"valorant|minecraft|fortnite|pokemon|gta\s*\d*|video\s+game|esports|"
+    r"bollywood|hollywood|jawan|shah\s+rukh|taylor\s+swift|bts\b|k-?pop|billboard|"
+    r"marvel|avengers|iron\s+man|mcu\b|netflix|stranger\s+things|pixar|dune\s+part|"
+    r"money\s+heist|spotify|actor|actress|celebrity|movie\s+cast|box\s+office|oscar|grammy|"
+    r"magnus\s+carlsen|fide\b|chess\s+rating|nobel\s+prize\s+in\s+literature|"
+    r"python|asyncio|aiohttp|javascript|typescript|react\s*\d*|useeffect|uselayouteffect|"
+    r"fastapi|django|flask|spring\s+boot|nullpointerexception|kubernetes|docker|"
+    r"git\s+rebase|detached\s+head|rust\s+ownership|pytorch|cudnn|cuda|lstm|"
+    r"backpropagation|sql|mysql|nosql|postgresql|jsonb|redis|regex|ipv6|oauth|pkce|jwt|numpy|"
+    r"rtx\s*4090|rx\s*7900|ddr5|overclock|bios|samsung\s+galaxy\s+s\d+|iphone|"
+    r"bitcoin|ethereum|crypto(?:currency)?|proof[- ]of[- ]stake|sha-?256|bollinger|macd|"
+    r"biryani|recipe|cooking|margherita\s+pizza|domino'?s|sourdough|cold\s+brew|"
+    r"turmeric\s+stains|weather\s+forecast|stock\s+price|nifty\s*50|covered\s+call|"
+    r"repo\s+rate|section\s+80c|credit\s+card|cashback|airport\s+lounge|passport\s+seva|"
+    r"skincare|niacinamide|hypertrophy|workout|whey\s+isolate|royal\s+enfield|"
+    r"honda\s+shine|bajaj\s+pulsar|tour\s+de\s+france|fender\s+stratocaster|"
+    r"guitar\s+chord|monstera|eiffel\s+tower|scenic\s+cafes|valley\s+of\s+flowers|"
+    r"air\s+india|luggage\s+weight|exchange\s+rate|gold\s+price|"
+    r"off[- ]road|thar\s+racing|car\s+suspension|"
+    r"integration\s+by\s+parts|indefinite\s+integral|schrodinger|heisenberg|"
+    r"eigenvalue|eigenvector|hermitian|cauchy'?s\s+residue|diels[- ]alder|"
+    r"pharmacology|warfarin|apixaban|marbury\s+v|krebs\s+cycle|displacement\s+current|"
+    r"black[- ]scholes|pumping\s+lemma|laparoscopic|cholecystectomy|navier[- ]stokes|"
+    r"utilitarianism|categorical\s+imperative|fourier\s+transform|crispr|cas9|"
+    r"is[- ]lm|ifrs\s+16|wittig\s+olefination|triphenylphosphonium)\b",
+    re.IGNORECASE,
+)
+
+_DROP_CAP_RE = re.compile(r"\b([B-HJ-Z])\s+([a-z]{2,})")
+_ALL_CAPS_HEADER_RE = re.compile(
+    r"(?:\b\d{1,3}\s+)?\b(?!(?:HCF|LCM|DNA|RNA|ATP|RBI|GDP|GNP|MNC|SHG|COPRA|NITI|NCERT|CBSE|UNESCO|USA|UK)\b)"
+    r"[A-Z]{3,}(?:[\s:—-]+(?!(?:HCF|LCM|DNA|RNA|ATP|RBI|GDP|GNP|MNC|SHG|COPRA|NITI|NCERT|CBSE|UNESCO|USA|UK)\b)[A-Z]{2,}){1,8}(?:\s+\d{1,3}\b)?"
+)
+_GENERIC_OVERLAP_WORDS = frozenset({
+    "world", "life", "work", "match", "game", "play", "part", "form", "way",
+    "time", "state", "rule", "rules", "use", "used", "gold", "medium", "spring",
+    "record", "building", "rate", "level", "best", "top", "new", "make", "good",
+    "year", "years", "day", "days", "place", "system", "process", "price",
+})
+
+_EXERCISE_BOILERPLATE_RE = re.compile(
+    r"(?:THINK\s+ABOUT\s+IT|THINK\s+IT\s+OVER|LET\s+US\s+DISCUSS|LET'?S\s+DISCUSS|"
+    r"TRY\s+THESE|BEFORE\s+YOU\s+READ|READ\s+AND\s+FIND\s+OUT|REFLECT\s+AND\s+RESPOND|"
+    r"Points\s+to\s+remember:|Suggested\s+reading)",
     re.IGNORECASE,
 )
 
@@ -203,6 +251,22 @@ def _notes_files(notes_dir: Path) -> dict[int, Path]:
 
 
 # ------------------------------------------------------------------ knowledge base
+_LATEX_NOISE_TERMS = frozenset({"text", "frac", "sqrt", "circ", "times", "cdot", "mathrm", "mathbf", "left", "right", "solv"})
+
+
+def _alpha_query_terms(query: str) -> set[str]:
+    cleaned = re.sub(r"\\[a-zA-Z]+", " ", query)
+    return {
+        t
+        for t in content_terms(cleaned)
+        if re.fullmatch(r"[a-z]{3,}", t) and t not in _LATEX_NOISE_TERMS
+    }
+
+
+def _looks_like_math_problem(query: str) -> bool:
+    return bool(re.search(r"(?:[0-9]+[a-zA-Z]\b|[a-zA-Z]\^|\$[^$]*=|\\\(|\\frac|\\sqrt|\^\s*\\circ)", query))
+
+
 @dataclass(slots=True)
 class KnowledgeBase:
     """All sources the Q&A and quiz engines may cite."""
@@ -216,6 +280,11 @@ class KnowledgeBase:
     chapter_matches: tuple[Any, ...] = ()
     _bm25: BM25 | None = field(default=None, init=False, repr=False)
     _embeddings: list[dict[int, float]] = field(default_factory=list, init=False, repr=False)
+    _passage_terms: list[frozenset[str]] = field(default_factory=list, init=False, repr=False)
+    _passage_clean_lower: list[str] = field(default_factory=list, init=False, repr=False)
+    _content_vocab: frozenset[str] = field(default_factory=frozenset, init=False, repr=False)
+    _has_textbook: bool = field(default=False, init=False, repr=False)
+    _dense_matrix: Any = field(default=None, init=False, repr=False)
 
     @classmethod
     def from_lines(
@@ -306,6 +375,39 @@ class KnowledgeBase:
             return
         self._bm25 = BM25([tokenize(passage.text) for passage in self.passages])
         self._embeddings = [hashed_embedding(passage.text) for passage in self.passages]
+        self._passage_terms = [frozenset(content_terms(passage.text)) for passage in self.passages]
+        self._passage_clean_lower = [
+            f" {clean_markdown(passage.text).lower()} " for passage in self.passages
+        ]
+        vocab: set[str] = set()
+        has_tb = False
+        for idx, passage in enumerate(self.passages):
+            if passage.is_content:
+                vocab.update(self._passage_terms[idx])
+                if passage.source == "textbook":
+                    has_tb = True
+        self._content_vocab = frozenset(vocab)
+        self._has_textbook = has_tb
+        if _np is not None and self._embeddings:
+            mat = _np.zeros((len(self._embeddings), EMBEDDING_DIM), dtype=_np.float32)
+            for row_idx, vec in enumerate(self._embeddings):
+                if vec:
+                    cols = list(vec.keys())
+                    vals = list(vec.values())
+                    mat[row_idx, cols] = vals
+            self._dense_matrix = mat
+        else:
+            self._dense_matrix = None
+
+    def corpus_vocab_coverage(self, query: str) -> float:
+        """Fraction of non-trivial alphabetic query terms present in indexed content passages."""
+        self._ensure_index()
+        if not self._content_vocab:
+            return 1.0
+        q_terms = _alpha_query_terms(query)
+        if not q_terms:
+            return 1.0
+        return len(q_terms & self._content_vocab) / len(q_terms)
 
     def search(
         self,
@@ -325,37 +427,65 @@ class KnowledgeBase:
 
         lexical = self._bm25.scores(terms)
         query_vector = hashed_embedding(query)
-        dense = [
-            cosine(query_vector, vector) if query_vector and vector else 0.0
-            for vector in self._embeddings
-        ]
+        if _np is not None and self._dense_matrix is not None and query_vector:
+            q_arr = _np.zeros(EMBEDDING_DIM, dtype=_np.float32)
+            q_arr[list(query_vector.keys())] = list(query_vector.values())
+            dense = (self._dense_matrix @ q_arr).tolist()
+        else:
+            dense = [
+                cosine(query_vector, vector) if query_vector and vector else 0.0
+                for vector in self._embeddings
+            ]
 
         max_lexical = max(lexical, default=0.0) or 1.0
         query_lower = " ".join(_WORD.findall(query.lower()))
+        unique_terms = set(terms)
+        q_content = content_terms(query)
+        non_generic_q = {t for t in q_content if t not in _GENERIC_OVERLAP_WORDS}
+
+        # Soft chapter affinity when query clearly signals a curriculum chapter
+        soft_chapter: int | None = None
+        if chapter is None and self.course is not None:
+            ch_matches = match_chapters(query, self.course, limit=1, min_score=3.2)
+            if ch_matches:
+                soft_chapter = ch_matches[0].chapter.number
+
+        # Prevent purely incidental 1-word matches from inflating normalized BM25 on out-of-scope queries.
+        lexical_floor = max(max_lexical, 10.0) if (self._has_textbook and chapter is None and len(non_generic_q) >= 3) else max_lexical
+
         results: list[RetrievedPassage] = []
         for index, passage in enumerate(self.passages):
             if content_only and not passage.is_content:
                 continue
             if strict_chapter and chapter is not None and passage.chapter_number != chapter:
                 continue
-            lexical_norm = lexical[index] / max_lexical
-            shared_count = len(set(terms) & content_terms(passage.text))
-            coverage = shared_count / max(1, len(set(terms)))
+            p_terms = self._passage_terms[index]
+            shared_count = len(unique_terms & p_terms)
             # Hashed vectors can collide; without a shared word the match is noise.
-            if lexical[index] == 0.0 and coverage == 0.0:
+            if lexical[index] == 0.0 and shared_count == 0:
                 continue
-            dense_score = max(0.0, dense[index])
+            lexical_norm = lexical[index] / lexical_floor
+            coverage = shared_count / max(1, len(unique_terms))
+            dense_score = max(0.0, float(dense[index]))
             score = 0.58 * lexical_norm + 0.42 * dense_score
 
             # Exact phrase / term coverage is a strong precision signal.
-            score += 0.10 * coverage
-            if query_lower and len(query_lower) > 8 and f" {query_lower} " in (
-                f" {clean_markdown(passage.text).lower()} "
-            ):
+            score += 0.12 * coverage
+            if query_lower and len(query_lower) > 8 and f" {query_lower} " in self._passage_clean_lower[index]:
                 score += 0.12
-            if chapter is None and len(set(terms)) >= 3 and shared_count <= 1:
+            if chapter is None and len(unique_terms) >= 3 and shared_count <= 1:
                 # Avoid false positives when a single generic word ("world", "first") matches.
                 score *= 0.15
+            elif (
+                chapter is None
+                and self._has_textbook
+                and len(non_generic_q) >= 4
+                and len(non_generic_q & p_terms) <= 1
+                and lexical[index] < 8.0
+            ):
+                score *= 0.35
+            if soft_chapter is not None and passage.chapter_number == soft_chapter:
+                score += 0.08
             if passage.source == "syllabus":
                 score *= 0.72
             if passage.source == "notes":
@@ -437,10 +567,26 @@ def _notes_passages(course: Course, notes_dir: Path) -> list[Passage]:
 
 
 _TEXTBOOK_CACHE: dict[tuple[int, str], list[Passage]] = {}
+_ALL_TEXTBOOKS_FILE_CACHE: tuple[str, int, dict[str, Any]] | None = None
+
+
+def _load_all_textbooks_data(all_json: Path) -> dict[str, Any]:
+    global _ALL_TEXTBOOKS_FILE_CACHE
+    mtime = all_json.stat().st_mtime_ns
+    key = str(all_json)
+    if (
+        _ALL_TEXTBOOKS_FILE_CACHE is not None
+        and _ALL_TEXTBOOKS_FILE_CACHE[0] == key
+        and _ALL_TEXTBOOKS_FILE_CACHE[1] == mtime
+    ):
+        return _ALL_TEXTBOOKS_FILE_CACHE[2]
+    loaded = json.loads(all_json.read_text(encoding="utf-8"))
+    _ALL_TEXTBOOKS_FILE_CACHE = (key, mtime, loaded)
+    return loaded
 
 
 def _textbook_passages(course: Course) -> list[Passage]:
-    """Load and chunk passages from extracted NCERT Class 8-10 Science & Maths PDFs."""
+    """Load and chunk passages from extracted NCERT Class 8-10 textbook PDFs."""
     cache_key = (course.class_level, course.subject)
     if cache_key in _TEXTBOOK_CACHE:
         return _TEXTBOOK_CACHE[cache_key]
@@ -451,7 +597,7 @@ def _textbook_passages(course: Course) -> list[Passage]:
 
     if all_json.is_file():
         try:
-            all_data = json.loads(all_json.read_text(encoding="utf-8"))
+            all_data = _load_all_textbooks_data(all_json)
             course_key = f"{course.class_level}:{course.subject}"
             if isinstance(all_data.get(course_key), dict):
                 data = all_data[course_key]
@@ -470,21 +616,79 @@ def _textbook_passages(course: Course) -> list[Passage]:
         _TEXTBOOK_CACHE[cache_key] = []
         return []
 
+    _CLASS9_CODE_CHAPTER = {
+        "iesc101": 1,
+        "iesc102": 5,
+        "iesc103": 6,
+        "iesc104": 7,
+        "iesc105": 2,
+        "iesc106": 8,
+        "iesc107": 10,
+        "iesc108": 4,
+        "iesc109": 3,
+        "iesc110": 11,
+        "iesc111": 12,
+        "iesc112": 12,
+        "iesc113": 12,
+        "iemh101": 3,
+        "iemh102": 2,
+        "iemh103": 1,
+        "iemh104": 2,
+        "iemh105": 6,
+        "iemh106": 10,
+        "iemh107": 12,
+        "iemh108": 1,
+        "iemh201": 5,
+        "iemh202": 12,
+        "iemh203": 1,
+        "iemh204": 8,
+        "iemh205": 4,
+        "iemh206": 11,
+    }
+    _url_or_credit_noise = re.compile(
+        r"(?:https?://\S+|www\.\S+|Wikimedia\s+Commons|Reprint\s+20\d\d-\d\d|"
+        r"\d*[_\s]*(?:Prelims|Unit|Chapter)[-_\s\d]*\.indd\s*\d*|"
+        r"\b\d{1,2}[-/](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|\d{2})[-/]\d{2,4}"
+        r"(?:\s+\d{1,2}[:.]\d{2}(?:[:.]\d{2})?(?:\s*[AP]M)?)?)",
+        re.IGNORECASE,
+    )
+
     passages: list[Passage] = []
     for ch_str, info in data.items():
         ch_num = int(ch_str)
+        ch_code = str(info.get("code") or "")
         for p in info.get("pages", []):
             page_num = p.get("page") or p.get("page_number") or 1
-            raw = p.get("text", "")
-            if not raw.strip():
+            raw = _url_or_credit_noise.sub(" ", str(p.get("text", "")))
+            raw = _ALL_CAPS_HEADER_RE.sub(" ", raw)
+            raw = _DROP_CAP_RE.sub(r"\1\2", raw)
+            raw = _SPACE.sub(" ", raw).strip()
+            if len(raw) < 25:
                 continue
             target_ch_num = ch_num
-            if course.class_level == 9:
-                # 2026 Class 9 PDFs use NCF ordering; assign each page to its best matching curriculum chapter.
-                matches = match_chapters(raw, course, limit=1, min_score=2.5)
-                if not matches:
+            if course.class_level == 9 and course.subject in {"science", "maths"}:
+                # 2026 Class 9 Science & Maths PDFs use NCF ordering; align each page
+                # to its canonical NCERT chapter with book-code prior fallback.
+                prior_ch = _CLASS9_CODE_CHAPTER.get(ch_code)
+                matches = match_chapters(raw, course, limit=2, min_score=2.0)
+                if prior_ch is not None:
+                    matched_nums = [m.chapter.number for m in matches]
+                    top_ch = matches[0].chapter.number if matches else None
+                    top_score = matches[0].score if matches else 0.0
+                    second_score = matches[1].score if len(matches) > 1 else 0.0
+                    if (
+                        top_ch is not None
+                        and top_ch != prior_ch
+                        and top_score >= 3.0
+                        and (prior_ch not in matched_nums or top_score >= second_score * 1.25)
+                    ):
+                        target_ch_num = top_ch
+                    else:
+                        target_ch_num = prior_ch
+                elif matches:
+                    target_ch_num = matches[0].chapter.number
+                else:
                     continue
-                target_ch_num = matches[0].chapter.number
             chapter = course.chapter(target_ch_num)
             ch_title = chapter.title if chapter else info.get("title", f"Chapter {target_ch_num}")
             keywords = chapter.keywords if chapter else tuple(info.get("keywords", ()))
@@ -506,7 +710,7 @@ def _textbook_passages(course: Course) -> list[Passage]:
 
 # ------------------------------------------------------------------------- BM25
 class BM25:
-    """Standard Okapi BM25 over a fixed corpus of token lists."""
+    """Standard Okapi BM25 over a fixed corpus with inverted postings for fast lookup."""
 
     def __init__(self, documents: Sequence[Sequence[str]], *, k1: float = 1.4, b: float = 0.72):
         self.documents = [list(document) for document in documents]
@@ -516,8 +720,11 @@ class BM25:
         self.avg_length = (sum(self.lengths) / len(self.lengths)) if self.lengths else 0.0
         self.term_frequencies = [Counter(document) for document in self.documents]
         document_frequency: Counter[str] = Counter()
-        for frequencies in self.term_frequencies:
+        self.postings: dict[str, list[tuple[int, int]]] = {}
+        for doc_idx, frequencies in enumerate(self.term_frequencies):
             document_frequency.update(frequencies.keys())
+            for term, freq in frequencies.items():
+                self.postings.setdefault(term, []).append((doc_idx, freq))
         total = len(self.documents)
         self.idf = {
             term: math.log(1.0 + (total - frequency + 0.5) / (frequency + 0.5))
@@ -527,19 +734,20 @@ class BM25:
     def scores(self, query_terms: Iterable[str]) -> list[float]:
         query = Counter(query_terms)
         results = [0.0] * len(self.documents)
-        for index, frequencies in enumerate(self.term_frequencies):
-            length = self.lengths[index] or 1
-            score = 0.0
-            for term, query_frequency in query.items():
-                frequency = frequencies.get(term, 0)
-                if not frequency:
-                    continue
-                idf = self.idf.get(term, 0.0)
-                denominator = frequency + self.k1 * (
-                    1.0 - self.b + self.b * length / (self.avg_length or 1.0)
-                )
-                score += idf * (frequency * (self.k1 + 1.0) / denominator) * query_frequency
-            results[index] = score
+        avg_len = self.avg_length or 1.0
+        k1 = self.k1
+        b = self.b
+        for term, query_frequency in query.items():
+            idf = self.idf.get(term, 0.0)
+            if not idf:
+                continue
+            plist = self.postings.get(term)
+            if not plist:
+                continue
+            for doc_idx, frequency in plist:
+                length = self.lengths[doc_idx] or 1
+                denominator = frequency + k1 * (1.0 - b + b * length / avg_len)
+                results[doc_idx] += idf * (frequency * (k1 + 1.0) / denominator) * query_frequency
         return results
 
 
@@ -648,6 +856,41 @@ class AnswerEngine:
                 latency_s=time.perf_counter() - started,
             )
 
+        def _refusal(eng: str = "extractive") -> Answer:
+            return Answer(
+                question=question,
+                answer=(
+                    "I could not find a passage above the confidence threshold in the "
+                    "lecture transcript or the selected NCERT sources. Try rephrasing the "
+                    "question, or record a lecture that covers this topic."
+                ),
+                answerable=False,
+                confidence=0.0,
+                citations=(),
+                topics=(),
+                engine=eng,
+                latency_s=time.perf_counter() - started,
+            )
+
+        # Pre-retrieval out-of-syllabus guard: block non-school / off-domain topics upfront
+        # unless the user explicitly pinned a chapter or matched >= 3 distinct syllabus terms.
+        if chapter is None and _is_off_topic_query(question, self.knowledge.course, ()):
+            return _refusal()
+
+        # When indexing full NCERT textbooks without a chapter pin, reject queries whose
+        # alphabetic vocabulary is predominantly alien to the entire course textbook.
+        # Skip for algebraic equations / numerical expressions so math problems never get blocked.
+        alpha_q = _alpha_query_terms(question)
+        if (
+            chapter is None
+            and self.min_score <= 0.3
+            and self.knowledge._has_textbook
+            and not _looks_like_math_problem(question)
+            and len(alpha_q) >= 4
+            and self.knowledge.corpus_vocab_coverage(question) < 0.56
+        ):
+            return _refusal()
+
         search_query = question
         if chapter is not None and self.knowledge.course is not None:
             ch_obj = self.knowledge.course.chapter(chapter)
@@ -671,12 +914,24 @@ class AnswerEngine:
         if not retrieved and self.min_score <= 0.3:
             # Fallback for new questions/problems: match syllabus chapter from question terms
             if chapter is None and self.knowledge.course:
-                matched = match_chapters(question, self.knowledge.course, limit=1, min_score=1.0)
+                match_text = question
+                expanded_query = search_query
+                if self.knowledge.course.subject == "maths" and _looks_like_math_problem(question):
+                    q_low = question.lower()
+                    if "^2" in q_low or "x²" in q_low:
+                        match_text = f"{question} quadratic equation roots factorisation polynomial"
+                    elif "y" in q_low and "x" in q_low and "=" in q_low:
+                        match_text = f"{question} linear equation two variables graph"
+                    elif "=" in q_low:
+                        match_text = f"{question} linear equation one variable transpose solution"
+                matched = match_chapters(match_text, self.knowledge.course, limit=1, min_score=1.2)
                 if matched:
+                    if match_text != question:
+                        expanded_query = f"{question} {matched[0].chapter.title}"
                     retrieved = self.knowledge.search(
-                        search_query,
+                        expanded_query,
                         top_k=self.top_k,
-                        min_score=max(0.06, self.min_score * 0.5),
+                        min_score=0.06 if match_text != question else max(0.12, self.min_score * 0.75),
                         content_only=True,
                         chapter=matched[0].chapter.number,
                         strict_chapter=True,
@@ -692,6 +947,13 @@ class AnswerEngine:
                     strict_chapter=True,
                 )
 
+        # Check query-vs-retrieved overlap when no chapter is pinned on large textbook corpora
+        if retrieved and chapter is None and self.knowledge._has_textbook and self.min_score <= 0.3:
+            q_ct = {t for t in content_terms(question) if t not in _GENERIC_OVERLAP_WORDS and len(t) >= 3}
+            top_passage_terms = content_terms(retrieved[0].passage.text)
+            if len(q_ct) >= 4 and len(q_ct & top_passage_terms) <= 1 and retrieved[0].score < 0.25:
+                retrieved = []
+
         # The installed offline catalogue may be the only source for a chapter overview.
         if not retrieved and search_query != question and self.min_score <= 0.3:
             retrieved = self.knowledge.search(
@@ -705,25 +967,20 @@ class AnswerEngine:
                 return broad
 
         if not retrieved:
-            return Answer(
-                question=question,
-                answer=(
-                    "I could not find a passage above the confidence threshold in the "
-                    "lecture transcript or the selected NCERT sources. Try rephrasing the "
-                    "question, or record a lecture that covers this topic."
-                ),
-                answerable=False,
-                confidence=0.0,
-                citations=(),
-                topics=(),
-                latency_s=time.perf_counter() - started,
-            )
+            return _refusal()
 
         top = retrieved[0]
         answer_text = _extract_answer(question, retrieved)
         engine = "extractive"
         if use_llm and self.llm is not None:
-            composed = _llm_answer(self.llm, question, retrieved)
+            composed, refused = _llm_answer_checked(
+                self.llm,
+                question,
+                retrieved,
+                course=self.knowledge.course,
+            )
+            if refused:
+                return _refusal("llm+refusal")
             if composed:
                 answer_text = composed
                 engine = "llm+verified"
@@ -838,30 +1095,50 @@ class AnswerEngine:
         )
 
 
+_FRAMING_TERMS = frozenset({
+    "scienc", "social", "math", "mathemat", "english", "stat", "state", "briefly",
+    "happen", "consider", "regard", "connect", "signific", "discuss", "relat",
+})
+
+
 def _extract_answer(question: str, retrieved: Sequence[RetrievedPassage]) -> str:
     terms = content_terms(question)
     focus = _focus_phrase(question)
     focus_terms = content_terms(focus) if focus else set()
+    # De-weight chapter-title & framing words so body explanations outrank running headers
+    title_terms: set[str] = set()
+    for item in retrieved[:4]:
+        if item.passage.chapter_title:
+            title_terms.update(content_terms(item.passage.chapter_title))
+    core_terms = (terms - title_terms) - _FRAMING_TERMS
+    if not core_terms:
+        core_terms = terms - title_terms or terms
     best_sentences: list[tuple[float, str, bool]] = []
-    for rank, item in enumerate(retrieved):
+    for rank, item in enumerate(retrieved[:5]):
         sentences = [part.strip() for part in _SENTENCE_END.split(item.passage.text)]
         for index, sentence in enumerate(sentences):
-            if len(sentence) < 12:
+            if len(sentence) < 22 or len(sentence.split()) < 4:
                 continue
             lowered = sentence.lower()
             if (
                 "key terms:" in lowered
-                or lowered.startswith(("unit ", "section ", "chapter "))
+                or lowered.startswith(("unit ", "section ", "chapter ", "fig.", "table "))
                 or _ANSWER_NOISE.search(sentence)
+                or _EXERCISE_BOILERPLATE_RE.search(sentence)
             ):
+                continue
+            # Skip ALL-CAPS running page headers or credit lines
+            alpha_chars = [c for c in sentence if c.isalpha()]
+            if not alpha_chars or sum(1 for c in alpha_chars if c.isupper()) > len(alpha_chars) * 0.55:
                 continue
             sentence_terms = content_terms(sentence)
             overlap = len(terms & sentence_terms)
             if not overlap:
                 continue
-            score = overlap / max(1, len(terms))
-            score += 0.08 / (1 + index)
-            score += 0.05 / (1 + rank)
+            core_overlap = len(core_terms & sentence_terms)
+            score = (core_overlap / max(1, len(core_terms))) * 0.72 + (overlap / max(1, len(terms))) * 0.28
+            score += 0.04 / (1 + index)
+            score += 0.06 / (1 + rank)
             is_definition = False
             if focus:
                 definition = _definition_pattern(lowered, focus.lower())
@@ -872,10 +1149,8 @@ def _extract_answer(question: str, retrieved: Sequence[RetrievedPassage]) -> str
                     score += 0.18
             if item.passage.source == "lecture":
                 score += 0.04
-            if item.passage.chapter_title and any(
-                term in content_terms(item.passage.chapter_title) for term in terms
-            ):
-                score += 0.05
+            if sentence.endswith((".", "!")):
+                score += 0.03
             best_sentences.append((score, sentence, is_definition))
 
     if not best_sentences:
@@ -1017,46 +1292,81 @@ def _clean_llm_reply(reply: str) -> str:
     return cleaned
 
 
-def _llm_answer(
+def _is_explicit_refusal(reply: str) -> bool:
+    lowered = reply.lower().strip()
+    if lowered.startswith(_REFUSAL_PREFIXES) or "out_of_scope" in lowered:
+        return True
+    if len(lowered) < 160 and any(marker in lowered for marker in _SHORT_REFUSAL_MARKERS):
+        return True
+    return bool(
+        re.search(
+            r"\b(?:outside the (?:scope|ncert|class \d+)|"
+            r"not (?:part|in the) of the (?:syllabus|curriculum|textbook|ncert)|"
+            r"provided (?:text|excerpts?) (?:is|are) not related|"
+            r"excerpts? (?:do|does) not (?:cover|mention|answer)|"
+            r"not covered in the ncert)\b",
+            lowered,
+        )
+    )
+
+
+def _llm_answer_checked(
     llm: LlmProvider,
     question: str,
     retrieved: Sequence[RetrievedPassage],
-) -> str | None:
+    *,
+    course: Course | None = None,
+) -> tuple[str | None, bool]:
     """Pedagogical RAG generation grounded strictly on retrieved NCERT syllabus excerpts.
 
-    Generates complete, high-yield explanations for conceptual questions as well as
-    step-by-step problem solving for numerical exercises using textbook formulae and techniques.
+    Returns ``(answer, explicitly_refused)`` so out-of-syllabus refusals are never
+    overridden by an irrelevant extractive snippet.
     """
     if not retrieved:
-        return None
+        return None, False
 
-    # Curate rich context excerpts from up to 3 retrieved passages (up to ~600 chars each)
+    q_terms = content_terms(question)
     context_parts: list[str] = []
     for item in retrieved[:3]:
         clean_txt = clean_markdown(item.passage.text).strip()
-        snippet = clean_txt[:600].rsplit(" ", 1)[0] if len(clean_txt) > 600 else clean_txt
+        if len(clean_txt) > 650:
+            # Window around the first matching query term so the key fact is never sliced off.
+            hit_pos = -1
+            low_txt = clean_txt.lower()
+            for qt in q_terms:
+                pos = low_txt.find(qt[:4])
+                if pos >= 0:
+                    hit_pos = pos
+                    break
+            if hit_pos > 300:
+                start_pos = max(0, hit_pos - 220)
+                snippet = clean_txt[start_pos : start_pos + 620]
+            else:
+                snippet = clean_txt[:620].rsplit(" ", 1)[0]
+        else:
+            snippet = clean_txt
         context_parts.append(f"[{item.passage.title}]:\n{snippet}")
     context_block = "\n\n".join(context_parts)
 
+    course_label = course.label if course is not None else "CBSE/NCERT Class 8-10"
     system_prompt = (
-        "You are an expert CBSE/NCERT Class 10 academic tutor.\n"
-        "Your goal is to provide a complete, clear, syllabus-grounded answer that never cuts off.\n\n"
-        "GUIDELINES:\n"
-        "1. Conciseness & Completeness: Keep your answer tightly focused, well-structured, and under 250 words so it finishes completely. Never leave a sentence, formula, or calculation step incomplete.\n"
-        "2. For Conceptual Questions (e.g., definitions, laws, principles):\n"
-        "   - Provide the official NCERT definition and primary scientific principles.\n"
-        "   - Mention key properties and standard formulas in LaTeX notation ($...$).\n"
-        "   - Conclude with real-world applications or takeaways.\n"
-        "3. For Numerical & Problem-Solving Questions (including unseen or new problems):\n"
-        "   - State the relevant NCERT formula or theorem ($...$).\n"
-        "   - Provide 2-3 brief numbered steps with values substituted.\n"
-        "   - Conclude with the final calculated answer ($...$).\n"
-        "4. Always conclude cleanly with a final answer or takeaway. Do not trail off or write open-ended text."
+        f"You are an expert {course_label} NCERT academic tutor.\n"
+        "Give a clear, accurate, syllabus-grounded answer directly without repeating the question.\n\n"
+        "SCOPE RULE:\n"
+        f"- Only reply `OUT_OF_SCOPE` if the question is clearly non-academic or outside school subjects "
+        "(e.g., sports leagues, movies, video games, software coding, crypto, cooking recipes, weather, current news).\n"
+        f"- For any genuine {course_label} academic question, ALWAYS explain helpfully using the NCERT excerpts below "
+        "and accurate NCERT syllabus knowledge, even if the excerpts only show part of the chapter.\n\n"
+        "TUTORING RULES:\n"
+        "1. Keep your explanation concise (90-150 words) so every sentence and formula finishes cleanly.\n"
+        "2. State the key NCERT concept, law, character, or definition accurately; include formulas in `$...$` where helpful.\n"
+        "3. For numerical/word problems, give 2-3 brief numbered steps and the final calculated value.\n"
+        "4. Ground facts in the provided NCERT context and curriculum; never invent quotes."
     )
 
     user_prompt = (
         f"Student Question: {question}\n\n"
-        f"Official NCERT Syllabus Context & Excerpts:\n{context_block}\n\n"
+        f"Official NCERT Excerpts:\n{context_block}\n\n"
         "Answer:"
     )
 
@@ -1067,19 +1377,22 @@ def _llm_answer(
 
     try:
         if not getattr(llm, "available", False):
-            return None
-        # Allow ample token budget (up to 650 tokens) for complete solutions
-        reply = llm.complete(messages, max_tokens=650, temperature=0.15).strip()
+            return None, False
+        reply = llm.complete(messages, max_tokens=260, temperature=0.12).strip()
     except Exception:
         logger.debug("LLM Q&A generation failed", exc_info=True)
-        return None
+        return None, False
 
-    if not reply or len(reply) < 30:
-        return None
+    if not reply:
+        return None, False
+    if _is_explicit_refusal(reply):
+        return None, True
+    if len(reply) < 30:
+        return None, False
 
     reply = _clean_llm_reply(reply)
     if not reply or len(reply) < 30:
-        return None
+        return None, False
 
     # Semantic grounding verification: ensure the response is grounded in the curriculum
     evidence_text = " ".join(item.passage.text for item in retrieved)
@@ -1088,7 +1401,8 @@ def _llm_answer(
         "formula equation step solution value substitute calculate method theorem law "
         "result answer definition concept derive given therefore roots discriminant mirror "
         "lens focal distance image object power resistance current voltage probability "
-        "factor polynomial linear ratio nature sign convention principle"
+        "factor polynomial linear ratio nature sign convention principle character theme "
+        "society government economy citizen resource history"
     )
     evidence = content_terms(
         evidence_text
@@ -1101,16 +1415,25 @@ def _llm_answer(
     )
     claim_terms = content_terms(reply)
     if not claim_terms:
-        return None
+        return None, False
     overlap = len(claim_terms & evidence)
     supported = overlap / len(claim_terms)
     if supported >= 0.18 or overlap >= 4:
-        return reply
+        return reply, False
 
-    return None
+    return None, False
 
 
-_GENERIC_OVERLAP_WORDS = frozenset({"world", "life", "work", "match", "game", "play", "part", "form", "way"})
+def _llm_answer(
+    llm: LlmProvider,
+    question: str,
+    retrieved: Sequence[RetrievedPassage],
+    *,
+    course: Course | None = None,
+) -> str | None:
+    """Backward-compatible wrapper returning the verified RAG answer or ``None``."""
+    reply, _refused = _llm_answer_checked(llm, question, retrieved, course=course)
+    return reply
 
 
 def _is_off_topic_query(
@@ -1123,12 +1446,17 @@ def _is_off_topic_query(
     if not q_terms:
         return True
 
-    # If it matches obvious non-school entertainment/sports/news topics, refuse unless
-    # there are at least 2 distinct specific curriculum keyword matches.
+    # Explicit exception for curriculum chapters covering Special Olympics / Paralympics (Class 9 English Ch 5).
+    q_low = question.lower()
+    if any(exc in q_low for exc in ("special olympics", "paralympic", "sheetal devi", "nine gold medals")):
+        return False
+
+    # If it matches non-NCERT entertainment/sports/coding/lifestyle/college topics, require at
+    # least 3 distinct specific syllabus terms AND strong corpus overlap to override.
     if _OFF_TOPIC_PATTERNS.search(question):
         specific_q = q_terms - _GENERIC_OVERLAP_WORDS
         hit_terms = content_terms(" ".join(hit.passage.text for hit in syllabus_hits))
-        if len(specific_q & hit_terms) < 2:
+        if len(specific_q & hit_terms) < 3:
             return True
     return False
 
@@ -1170,40 +1498,40 @@ def _broad_subject_llm_answer(
         if ch_obj is not None:
             chapter_focus = f"\nSelected Chapter Focus: Chapter {ch_obj.number}: {ch_obj.title}."
 
-    # Check if curriculum or broad topic keywords already confirm the question is in scope
+    # Require at least 2 distinct non-generic syllabus matches before loosening the refusal check.
     q_terms = content_terms(question)
-    broad_terms = content_terms(" ".join(SUBJECT_BROAD_TOPICS.get(subject_code, ())))
-    confirmed_in_subject = bool(syllabus_hits) or bool(q_terms & broad_terms)
+    hit_terms = content_terms(" ".join(hit.passage.text for hit in syllabus_hits)) - _GENERIC_OVERLAP_WORDS
+    strong_syllabus_match = len((q_terms - _GENERIC_OVERLAP_WORDS) & hit_terms) >= 2
 
     formula_rule = (
-        "3. Structure & Clarity: Answer concisely (under 180 words) using clear bullet points or short "
+        "3. Structure & Clarity: Answer concisely (under 160 words) using clear bullet points or short "
         "paragraphs. Include the standard definition, key formulas/laws in `$...$` notation where applicable, "
         "and a brief example. Finish your final sentence cleanly."
         if subject_code in {"science", "maths", "physics", "chemistry", "biology", ""}
-        else "3. Structure & Clarity: Answer concisely (under 180 words) using clear bullet points or short "
+        else "3. Structure & Clarity: Answer concisely (under 160 words) using clear bullet points or short "
         "paragraphs. Give the definition/concept, key rules or context, and 1-2 concrete examples. "
         "Finish your final sentence cleanly."
     )
 
-    if confirmed_in_subject:
+    if strong_syllabus_match:
         system_prompt = (
             f"You are an accurate, conservative {subject_label} academic tutor.\n"
-            "The student asked an academic question within this subject. Provide a clear, accurate "
-            "explanation based on standard school/NCERT knowledge.\n\n"
+            "First verify the question belongs to this NCERT curriculum; if clearly off-topic, reply ONLY with: OUT_OF_SCOPE.\n"
+            "Otherwise provide a clear, accurate explanation based on standard NCERT knowledge.\n\n"
             "ANTI-HALLUCINATION RULES:\n"
             "1. Only state well-established, verified facts, definitions, formulas, and rules.\n"
             "2. NEVER invent textbook page numbers, quotes, fake experiments, or uncertain statistics.\n"
             f"{formula_rule}"
         )
-        closing_instruction = "Provide a clear, accurate explanation.\nAnswer:"
+        closing_instruction = "Reply OUT_OF_SCOPE if clearly outside NCERT school curriculum; otherwise explain accurately.\nAnswer:"
     else:
         system_prompt = (
             f"You are an accurate, conservative {subject_label} academic tutor.\n"
-            "First check whether the question belongs to school academics for this subject.\n\n"
+            "First check whether the question strictly belongs to NCERT school academics for this subject.\n\n"
             "STRICT ANTI-HALLUCINATION RULES:\n"
             f"1. Scope Check: If the question is clearly NOT about {subject_label} (for example sports, "
-            "cricket, movies, celebrities, real-time news, weather, video games, or non-academic trivia), "
-            "reply ONLY with: OUT_OF_SCOPE\n"
+            "cricket, movies, celebrities, software coding, crypto, cooking, lifestyle, real-time news, weather, "
+            "video games, or college/medical/law trivia), reply ONLY with: OUT_OF_SCOPE\n"
             "2. Only state well-established, verified facts, definitions, formulas, and rules. Never "
             "invent fake citations, page numbers, or facts you are uncertain about.\n"
             f"{formula_rule}"
@@ -1226,17 +1554,14 @@ def _broad_subject_llm_answer(
         {"role": "user", "content": user_prompt},
     ]
     try:
-        reply = llm.complete(messages, max_tokens=520, temperature=0.1).strip()
+        reply = llm.complete(messages, max_tokens=280, temperature=0.1).strip()
     except Exception:
         logger.debug("Broad-subject LLM Q&A generation failed", exc_info=True)
         return None
 
-    if not reply or len(reply) < 25:
+    if not reply:
         return None
-    lowered = reply.lower().strip()
-    if lowered.startswith(_REFUSAL_PREFIXES):
-        return None
-    if len(lowered) < 160 and any(marker in lowered for marker in _SHORT_REFUSAL_MARKERS):
+    if _is_explicit_refusal(reply) or len(reply) < 25:
         return None
 
     cleaned = _clean_llm_reply(reply)

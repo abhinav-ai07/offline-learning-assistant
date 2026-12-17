@@ -74,9 +74,11 @@ from ila.asr.faster_whisper import asr_model_cached, resolve_asr_model
 from ila.audio import FileSource, QueueAudioSource, build_source, list_input_devices
 from ila.auth import (
     compute_expiration,
+    cookie_name_for_role,
     extract_token,
     generate_session_token,
     hash_password,
+    pick_session_cookie,
     verify_password,
 )
 from ila.config import Settings, load_settings
@@ -495,7 +497,11 @@ def _store() -> Storage:
 
 def get_current_user_optional(request: Request) -> dict[str, Any] | None:
     token = extract_token(
-        ila_session=request.cookies.get("ila_session"),
+        ila_session=pick_session_cookie(
+            request.cookies,
+            path=request.url.path,
+            portal_hint=request.headers.get("x-ila-portal"),
+        ),
         authorization=request.headers.get("authorization"),
     )
     if not token:
@@ -1462,7 +1468,7 @@ def auth_login(request: LoginRequest, response: Response, http: Request) -> dict
 
     max_age = (30 if request.remember_me else 14) * 86400
     response.set_cookie(
-        key="ila_session",
+        key=cookie_name_for_role(user["role"]),
         value=token,
         httponly=True,
         samesite="lax",
@@ -1492,11 +1498,19 @@ def auth_logout(
     user: Annotated[dict[str, Any] | None, Depends(get_current_user_optional)] = None,
 ) -> dict[str, Any]:
     token = extract_token(
-        ila_session=request.cookies.get("ila_session"),
+        ila_session=pick_session_cookie(
+            request.cookies,
+            path=request.url.path,
+            portal_hint=request.headers.get("x-ila-portal"),
+        ),
         authorization=request.headers.get("authorization"),
     )
     if token:
         _store().delete_auth_session(token)
+    # Clear only this portal's cookie (plus legacy) so a simultaneous
+    # student/teacher window stays logged in.
+    role = (user or {}).get("role")
+    response.delete_cookie(key=cookie_name_for_role(role))
     response.delete_cookie(key="ila_session")
     return {"status": "ok", "message": "Logged out successfully"}
 
@@ -3643,7 +3657,12 @@ def get_session(session_id: str, current_user: Annotated[dict, Depends(get_curre
 # ---------------------------------------------------------------- WebSocket
 @app.websocket("/ws/captions")
 async def captions_socket(websocket: WebSocket) -> None:
-    user = _store().get_auth_session(websocket.cookies.get("ila_session") or "")
+    _cap_token = pick_session_cookie(
+        websocket.cookies,
+        path=websocket.url.path,
+        portal_hint=websocket.query_params.get("portal") or "teacher",
+    )
+    user = _store().get_auth_session(_cap_token or "")
     if not user or user["role"] != "teacher":
         await websocket.close(code=1008)
         return
@@ -3789,7 +3808,11 @@ async def _pump(
 async def live_mic_captions(websocket: WebSocket) -> None:
     """Stream real-time partial & final transcripts from browser microphone PCM frames (teacher & student)."""
     token = extract_token(
-        ila_session=websocket.cookies.get("ila_session"),
+        ila_session=pick_session_cookie(
+            websocket.cookies,
+            path=websocket.url.path,
+            portal_hint=websocket.query_params.get("portal"),
+        ),
         authorization=websocket.headers.get("authorization"),
     ) or websocket.query_params.get("token")
     user = _store().get_auth_session(token) if token else None
@@ -3890,7 +3913,11 @@ async def live_mic_captions(websocket: WebSocket) -> None:
 async def realtime_events(websocket: WebSocket) -> None:
     """Push real-time lesson, notification, and student-activity updates to connected portals."""
     token = extract_token(
-        ila_session=websocket.cookies.get("ila_session"),
+        ila_session=pick_session_cookie(
+            websocket.cookies,
+            path=websocket.url.path,
+            portal_hint=websocket.query_params.get("portal"),
+        ),
         authorization=websocket.headers.get("authorization"),
     ) or websocket.query_params.get("token")
     user = _store().get_auth_session(token) if token else None

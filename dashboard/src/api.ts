@@ -43,12 +43,24 @@ import type {
 // sends the server's HttpOnly cookie for HTTP and same-origin WebSockets.
 try { localStorage.removeItem("ila.token"); } catch { /* storage disabled */ }
 
+// Per-portal session cookies let a teacher and a student stay logged in at the
+// same time in different windows/tabs; tag each request with this window's portal.
+export function portalHint(): string | null {
+  const p = window.location.pathname;
+  if (p.startsWith("/student")) return "student";
+  if (p.startsWith("/teacher")) return "teacher";
+  if (p.startsWith("/admin")) return "admin";
+  return null;
+}
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
+  const portal = portalHint();
+  if (portal && !headers.has("X-ILA-Portal")) headers.set("X-ILA-Portal", portal);
 
   const response = await fetch(path, {
     cache: "no-store",
@@ -173,6 +185,8 @@ async function readNdjsonStream<T>(
   callbacks: StreamTranscriptCallbacks = {},
 ): Promise<T> {
   const headers = new Headers();
+  const portal = portalHint();
+  if (portal) headers.set("X-ILA-Portal", portal);
   const response = await fetch(path, {
     method: "POST",
     headers,

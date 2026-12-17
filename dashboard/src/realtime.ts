@@ -25,7 +25,10 @@ export function useRealtimeConnection(enabled: boolean): void {
     const connect = () => {
       if (closedByCleanup) return;
       const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const url = `${protocol}//${window.location.host}/ws/events`;
+      const portal = window.location.pathname.startsWith("/student") ? "student"
+        : window.location.pathname.startsWith("/teacher") ? "teacher"
+        : window.location.pathname.startsWith("/admin") ? "admin" : "";
+      const url = `${protocol}//${window.location.host}/ws/events${portal ? `?portal=${portal}` : ""}`;
 
       socket = new WebSocket(url);
       socket.onopen = () => {

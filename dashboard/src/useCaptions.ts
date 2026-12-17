@@ -90,7 +90,7 @@ export function useCaptions() {
     setPartialState(null);
 
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const socket = new WebSocket(`${protocol}//${window.location.host}/ws/captions`);
+    const socket = new WebSocket(`${protocol}//${window.location.host}/ws/captions?portal=teacher`);
     socketRef.current = socket;
 
     socket.onopen = () => {

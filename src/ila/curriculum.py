@@ -458,13 +458,387 @@ MATHS_10 = _course(
     ],
 )
 
+ENGLISH_8 = _course(
+    8,
+    "english",
+    [
+        Chapter(1, "Unit 1: Wit and Wisdom", (
+            "wit and wisdom", "wit that won hearts", "tenali rama", "krishnadeva raya", "concrete example",
+            "wisdom paves the way", "king", "queen", "palace", "court", "camel", "merchant", "clause",
+        )),
+        Chapter(2, "Unit 2: Values and Dispositions", (
+            "values and dispositions", "major somnath sharma", "battle of badgam", "param vir chakra",
+            "somebody's mother", "verghese kurien", "i too had a dream", "amul", "sacrifice", "bravery", "srinagar",
+        )),
+        Chapter(3, "Unit 3: Mystery and Magic", (
+            "mystery and magic", "case of the fifth word", "magic brush of dreams", "spectacular wonders",
+            "encyclopedia brown", "leroy", "gopi", "paint", "brush", "zamindar", "mystery",
+        )),
+        Chapter(4, "Unit 4: Environment", (
+            "environment", "cherry tree", "rakesh", "grandfather", "harvest hymn", "waiting for the rain",
+            "velu", "seed", "rain", "soil", "harvest", "tree", "monsoon", "nature",
+        )),
+        Chapter(5, "Unit 5: Science and Curiosity", (
+            "science and curiosity", "feathered friend", "claribel", "arthur c clarke", "magnifying glass",
+            "walter de la mare", "bibha chowdhuri", "cosmic rays", "meson", "space station", "women in science",
+        )),
+    ],
+)
+
+SOCIAL_8 = _course(
+    8,
+    "social",
+    [
+        Chapter(1, "Natural Resources and Their Use", (
+            "natural resources", "renewable", "non-renewable", "soil", "groundwater", "ecosystem",
+            "extraction", "restoration", "solar", "coal", "fossil fuel", "sustainability",
+        )),
+        Chapter(2, "Reshaping India's Political Map", (
+            "political map", "delhi sultanate", "mughal empire", "akbar", "babur", "aurangzeb",
+            "vijayanagara", "mewar", "ahom", "sultanate", "krishnadevaraya", "guru",
+        )),
+        Chapter(3, "The Rise of the Marathas", (
+            "marathas", "chhatrapati shivaji", "shivaji", "sambhaji", "peshwa", "ashtapradhan",
+            "swarajya", "maratha navy", "thanjavur", "mahadji scindia", "ahilyabai",
+        )),
+        Chapter(4, "The Colonial Era in India", (
+            "colonial era", "british east india company", "colonialism", "sepoys", "rebellion of 1857",
+            "plassey", "famine", "drain of wealth", "indigo", "french", "dutch", "european trading",
+        )),
+        Chapter(5, "Universal Franchise and India's Electoral System", (
+            "universal franchise", "electoral system", "election commission", "voting", "voter",
+            "lok sabha", "rajya sabha", "constituency", "evm", "universal adult franchise", "democracy",
+        )),
+        Chapter(6, "The Parliamentary System: Legislature and Executive", (
+            "parliamentary system", "legislature", "executive", "parliament", "lok sabha", "rajya sabha",
+            "president", "prime minister", "council of ministers", "bill", "act", "judiciary",
+        )),
+        Chapter(7, "Factors of Production", (
+            "factors of production", "land", "labour", "capital", "entrepreneur", "entrepreneurship",
+            "human capital", "technology", "supply chain", "production",
+        )),
+        Chapter(8, "World Geography: Some Glimpses", (
+            "world geography", "landforms", "mountains", "plains", "plateaus", "oceans", "atlantic",
+            "amazon", "deserts", "coral reef", "climate", "biomes",
+        )),
+        Chapter(9, "India's Long Road to Independence", (
+            "indian national movement", "independence", "swadeshi", "tilak", "gandhi", "subhas chandra bose",
+            "congress", "vande mataram", "partition", "quit india", "freedom struggle",
+        )),
+        Chapter(10, "A Journey Through Indian Architecture", (
+            "indian architecture", "stupa", "sanchi", "temple architecture", "ellora", "nagara",
+            "dravida", "arches", "domes", "stepwells", "terracotta", "taj mahal", "monuments",
+        )),
+        Chapter(11, "The Role of the Judiciary in Our Society", (
+            "judiciary", "supreme court", "high court", "subordinate court", "jurisdiction",
+            "judicial review", "fundamental rights", "writ", "mediation", "justice",
+        )),
+        Chapter(12, "Citizenship: Rights and Duties", (
+            "citizenship", "fundamental rights", "fundamental duties", "equality", "freedom",
+            "constitution", "discrimination", "dignity", "inclusion", "citizen",
+        )),
+        Chapter(13, "Dynamics of Population", (
+            "population", "demography", "fertility rate", "birth rate", "mortality rate",
+            "population pyramid", "life expectancy", "demographic dividend", "ageing", "census",
+        )),
+        Chapter(14, "India's Urban Landscape", (
+            "urban landscape", "urbanisation", "urban planning", "cities", "rural", "density",
+            "housing", "public transport", "slums", "municipal", "smart cities",
+        )),
+        Chapter(15, "Cultural Currents: 13th to 17th Centuries", (
+            "cultural currents", "bhakti movement", "sufi", "mirabai", "kabir", "guru nanak",
+            "classical music", "miniature painting", "literature", "persian", "architecture",
+        )),
+    ],
+)
+
+ENGLISH_9 = _course(
+    9,
+    "english",
+    [
+        Chapter(1, "How I Taught My Grandmother to Read & Bharat Our Land", (
+            "how i taught my grandmother to read", "sudha murty", "avva", "kashi yatre", "triveni",
+            "kannada", "literacy", "bharat our land", "subramania bharati", "grandmother",
+        )),
+        Chapter(2, "The Pot Maker & Gifts of Grace: Honouring Our Vocations", (
+            "the pot maker", "temsula ao", "sentila", "arenla", "mesoba", "pottery", "clay",
+            "gifts of grace", "vocations", "quality", "gessler", "craftsmanship",
+        )),
+        Chapter(3, "Winds of Change & Canvas of Soil", (
+            "winds of change", "hand fan", "pankha", "canvas of soil", "o henry", "the last leaf",
+            "johnsy", "behrman", "masterpiece", "handicraft",
+        )),
+        Chapter(4, "Vitamin-M & I Cannot Remember My Mother", (
+            "vitamin m", "asha nehemiah", "ravi", "grandpa", "i cannot remember my mother",
+            "rabindranath tagore", "childhood", "memories", "mother", "elderly",
+        )),
+        Chapter(5, "The World of Limitless Possibilities & Nine Gold Medals", (
+            "world of limitless possibilities", "sheetal devi", "paralympics", "para archery",
+            "arjuna award", "nine gold medals", "david roth", "special olympics", "empathy", "sportsmanship",
+        )),
+        Chapter(6, "Twin Melodies & A Friend Found in Music", (
+            "twin melodies", "mitra phukan", "shruti", "nabin", "friend found in music",
+            "classical music", "fusion", "concert", "musical instruments",
+        )),
+        Chapter(7, "Carrier of Words & Words", (
+            "carrier of words", "khetaram", "gramin dak sevak", "postal service", "desert",
+            "letter", "words", "charles swain", "communication",
+        )),
+        Chapter(8, "Follow That Dream & Believe in Yourself", (
+            "follow that dream", "irene chua", "ming", "believe in yourself", "robert langley",
+            "apj abdul kalam", "ambition", "perseverance", "rhetorical", "dream",
+        )),
+    ],
+)
+
+SOCIAL_9 = _course(
+    9,
+    "social",
+    [
+        Chapter(1, "Understanding Social Science", (
+            "social science", "disciplines", "history", "geography", "political science", "economics",
+            "human society", "evidence", "perspectives", "interdisciplinary",
+        )),
+        Chapter(2, "Shaping of the Earth's Surface", (
+            "earth's surface", "crust", "mantle", "tectonic plates", "plate tectonics", "earthquakes",
+            "volcanoes", "weathering", "erosion", "landforms", "glacial", "sand dunes", "rivers",
+        )),
+        Chapter(3, "Atmosphere and Climate", (
+            "atmosphere", "troposphere", "stratosphere", "climate", "weather", "monsoon", "rainfall",
+            "temperature", "air pressure", "wind", "seasons", "altitude", "greenhouse",
+        )),
+        Chapter(4, "Early Humans and Beginning of Civilisation", (
+            "early humans", "palaeolithic", "neolithic", "bronze age", "harappan", "indus valley",
+            "mesopotamia", "egyptian", "chinese civilisation", "script", "agriculture", "tools",
+        )),
+        Chapter(5, "State and Society up to 1000 CE", (
+            "janapadas", "mahajanapadas", "mauryan", "ashoka", "gupta", "cholas", "pandyas",
+            "cheras", "sangam", "vedic", "guilds", "state and society",
+        )),
+        Chapter(6, "Democracy", (
+            "democracy", "constitution", "rule of law", "citizens", "accountability", "gram sabha",
+            "panchayat", "fundamental rights", "equality", "representation", "institutions",
+        )),
+        Chapter(7, "Elections", (
+            "elections", "election commission", "political party", "voters", "constituency",
+            "universal adult franchise", "vidhan sabha", "lok sabha", "ballot", "campaign",
+        )),
+        Chapter(8, "Building Blocks in Economics: The Problem of Choice", (
+            "problem of choice", "scarcity", "opportunity cost", "unlimited wants", "scarce resources",
+            "economic problem", "mixed economy", "market economy", "production", "wants",
+        )),
+        Chapter(9, "The Price Puzzle: What Drives the Market", (
+            "demand", "supply", "market equilibrium", "price", "quantity demanded", "quantity supplied",
+            "law of demand", "sellers", "buyers", "demand curve", "market",
+        )),
+        Chapter(10, "Oceans and Life", (
+            "oceans", "ocean relief", "tides", "neap tide", "spring tide", "ocean currents",
+            "waves", "tsunami", "marine life", "coral", "maritime",
+        )),
+        Chapter(11, "Life on Earth", (
+            "biosphere", "biomes", "tundra", "tropical forest", "biodiversity", "ecosystems",
+            "flora", "fauna", "conservation", "ecotourism", "deforestation",
+        )),
+        Chapter(12, "Resistance and Resilience (1000-1700 CE)", (
+            "resistance and resilience", "delhi sultanate", "mughal empire", "vijayanagara",
+            "mewar", "marathas", "rajput", "bhakti", "ahoms", "regional kingdoms",
+        )),
+        Chapter(13, "Governance and Public Policy", (
+            "governance", "public policy", "policy implementation", "niti aayog", "stakeholders",
+            "feedback", "welfare schemes", "public service", "administration",
+        )),
+        Chapter(14, "Managing Your Personal Finances", (
+            "personal finance", "budget", "income", "expenses", "savings", "investment",
+            "compound interest", "insurance", "risk and return", "financial literacy",
+        )),
+        Chapter(15, "From Ideas to Startups", (
+            "entrepreneurship", "startup", "business idea", "profit", "revenue", "customers",
+            "marketing", "innovation", "business plan", "enterprise",
+        )),
+    ],
+)
+
+ENGLISH_10 = _course(
+    10,
+    "english",
+    [
+        Chapter(1, "A Letter to God / Dust of Snow / Fire and Ice", (
+            "letter to god", "lencho", "hailstones", "postmaster", "faith", "pesos",
+            "dust of snow", "robert frost", "crow", "hemlock tree", "fire and ice", "desire", "hatred",
+        )),
+        Chapter(2, "Nelson Mandela: Long Walk to Freedom / A Tiger in the Zoo", (
+            "nelson mandela", "long walk to freedom", "apartheid", "south africa", "inauguration",
+            "twin obligations", "oppressor", "tiger in the zoo", "leslie norris", "cage",
+        )),
+        Chapter(3, "Two Stories about Flying / How to Tell Wild Animals / The Ball Poem", (
+            "his first flight", "young seagull", "black aeroplane", "dakota", "clouds",
+            "how to tell wild animals", "carolyn wells", "ball poem", "john berryman", "epistemology of loss",
+        )),
+        Chapter(4, "From the Diary of Anne Frank / Amanda!", (
+            "diary of anne frank", "kitty", "mr keesing", "margot", "amsterdam",
+            "amanda", "robin klein", "rapunzel", "orphan", "nagging",
+        )),
+        Chapter(5, "Glimpses of India / The Trees", (
+            "glimpses of india", "baker from goa", "pader", "coorg", "kodavu", "kaveri",
+            "tea from assam", "rajvir", "pranjol", "the trees", "adrienne rich",
+        )),
+        Chapter(6, "Mijbil the Otter / Fog", (
+            "mijbil the otter", "gavin maxwell", "camusfearna", "basra", "tigris marshes",
+            "otter", "fog", "carl sandburg", "little cat feet",
+        )),
+        Chapter(7, "Madam Rides the Bus / The Tale of Custard the Dragon", (
+            "madam rides the bus", "valli", "valliammai", "conductor", "thirty paise",
+            "custard the dragon", "belinda", "ogden nash", "pirate", "ballad",
+        )),
+        Chapter(8, "The Sermon at Benares / For Anne Gregory", (
+            "sermon at benares", "gautama buddha", "kisa gotami", "mustard seed", "grief", "death",
+            "for anne gregory", "william butler yeats", "yellow hair",
+        )),
+        Chapter(9, "The Proposal", (
+            "the proposal", "anton chekhov", "lomov", "natalya", "chubukov",
+            "oxen meadows", "guess", "squeezer", "marriage proposal", "farce",
+        )),
+        Chapter(10, "A Triumph of Surgery", (
+            "triumph of surgery", "tricki", "mrs pumphrey", "dr herriot", "veterinary", "convalescing",
+        )),
+        Chapter(11, "The Thief's Story", (
+            "thief's story", "hari singh", "anil", "ruskin bond", "rupees", "trust", "education",
+        )),
+        Chapter(12, "The Midnight Visitor", (
+            "midnight visitor", "ausable", "fowler", "max", "balcony", "secret agent", "missile report",
+        )),
+        Chapter(13, "A Question of Trust", (
+            "question of trust", "horace danby", "shotover grange", "safe", "jewels", "hay fever",
+        )),
+        Chapter(14, "Footprints without Feet", (
+            "footprints without feet", "griffin", "invisible scientist", "hg wells", "iping", "jaffers",
+        )),
+        Chapter(15, "The Making of a Scientist", (
+            "making of a scientist", "richard ebright", "monarch butterflies", "dna", "cell",
+            "dr urquhart", "travels of monarch x", "science fair",
+        )),
+        Chapter(16, "The Necklace", (
+            "the necklace", "matilda loisel", "madame forestier", "guy de maupassant",
+            "diamond necklace", "francs", "ball", "irony",
+        )),
+        Chapter(17, "Bholi", (
+            "bholi", "sulekha", "ramlal", "bishamber", "stammer", "village school", "teacher", "dowry",
+        )),
+        Chapter(18, "The Book That Saved the Earth", (
+            "book that saved the earth", "think-tank", "noodle", "omega", "iota", "oop",
+            "mars", "mother goose", "nursery rhymes", "sandwich",
+        )),
+    ],
+)
+
+SOCIAL_10 = _course(
+    10,
+    "social",
+    [
+        Chapter(1, "Resources and Development", (
+            "resources and development", "soil erosion", "alluvial soil", "black soil", "laterite",
+            "arid soil", "land degradation", "sustainable development", "rio de janeiro", "agenda 21",
+        )),
+        Chapter(2, "Forest and Wildlife Resources", (
+            "forest and wildlife", "biodiversity", "project tiger", "reserved forests", "protected forests",
+            "unclassed forests", "chipko movement", "beej bachao", "community conservation", "endangered species",
+        )),
+        Chapter(3, "Water Resources", (
+            "water resources", "water scarcity", "multi-purpose river projects", "dams", "bhakra nangal",
+            "hirakud", "rainwater harvesting", "tankas", "johads", "bamboo drip irrigation", "atal bhujal",
+        )),
+        Chapter(4, "Agriculture", (
+            "agriculture", "kharif", "rabi", "zaid", "primitive subsistence", "intensive subsistence",
+            "commercial farming", "plantation", "rice", "wheat", "millets", "pulses", "green revolution", "bhoodan",
+        )),
+        Chapter(5, "Minerals and Energy Resources", (
+            "minerals", "energy resources", "ferrous", "non-ferrous", "iron ore", "manganese",
+            "bauxite", "mica", "coal", "petroleum", "natural gas", "conventional", "non-conventional", "solar",
+        )),
+        Chapter(6, "Manufacturing Industries", (
+            "manufacturing industries", "agro-based", "mineral-based", "textile", "cotton", "jute",
+            "sugar", "iron and steel", "aluminium smelting", "fertiliser", "it industry", "industrial pollution",
+        )),
+        Chapter(7, "Lifelines of National Economy", (
+            "lifelines of national economy", "roadways", "golden quadrilateral", "railways", "pipelines",
+            "waterways", "airways", "major sea ports", "communication", "international trade", "tourism",
+        )),
+        Chapter(8, "Development", (
+            "development", "per capita income", "world bank", "hdi", "human development index",
+            "infant mortality rate", "literacy rate", "net attendance ratio", "bmi", "sustainability",
+        )),
+        Chapter(9, "Sectors of the Indian Economy", (
+            "sectors of indian economy", "primary sector", "secondary sector", "tertiary sector",
+            "gdp", "organised", "unorganised", "public sector", "private sector", "mgnrega", "underemployment",
+        )),
+        Chapter(10, "Money and Credit", (
+            "money and credit", "double coincidence of wants", "medium of exchange", "demand deposits",
+            "rbi", "reserve bank of india", "collateral", "terms of credit", "formal credit", "informal credit", "shg", "self-help group",
+        )),
+        Chapter(11, "Globalisation and the Indian Economy", (
+            "globalisation", "mnc", "multinational corporations", "foreign investment", "foreign trade",
+            "trade barrier", "liberalisation", "wto", "world trade organisation", "sez", "special economic zones",
+        )),
+        Chapter(12, "Consumer Rights", (
+            "consumer rights", "copra", "consumer protection act", "consumer forum", "consumer court",
+            "right to safety", "right to be informed", "right to redressal", "isi", "agmark", "hallmark",
+        )),
+        Chapter(13, "The Rise of Nationalism in Europe", (
+            "nationalism in europe", "frederic sorrieu", "french revolution", "napoleonic code",
+            "vienna congress", "metternich", "giuseppe mazzini", "unification of italy", "unification of germany", "bismarck", "balkans",
+        )),
+        Chapter(14, "Nationalism in India", (
+            "nationalism in india", "satyagraha", "rowlatt act", "jallianwala bagh", "khilafat",
+            "non-cooperation movement", "chauri chaura", "simon commission", "civil disobedience", "dandi march", "poonah pact",
+        )),
+        Chapter(15, "The Making of a Global World", (
+            "making of a global world", "silk routes", "corn laws", "indentured labour",
+            "great depression", "bretton woods", "imf", "world bank", "g77", "rinderpest",
+        )),
+        Chapter(16, "The Age of Industrialisation", (
+            "age of industrialisation", "proto-industrialisation", "spinning jenny", "gomastha",
+            "fly shuttle", "dwarkanath tagore", "jamsetjee tata", "manchester", "mills", "weavers",
+        )),
+        Chapter(17, "Print Culture and the Modern World", (
+            "print culture", "gutenberg", "printing press", "martin luther", "reformation",
+            "vernacular press act", "manuscripts", "chapbooks", "penny magazines", "pandita ramabai",
+        )),
+        Chapter(18, "Power-sharing", (
+            "power-sharing", "belgium", "brussels", "sri lanka", "majoritarianism", "sinhala",
+            "tamils", "accommodation", "prudential", "horizontal", "vertical", "coalition",
+        )),
+        Chapter(19, "Federalism", (
+            "federalism", "coming together", "holding together", "union list", "state list",
+            "concurrent list", "residuary powers", "linguistic states", "panchayati raj", "decentralisation",
+        )),
+        Chapter(20, "Gender, Religion and Caste", (
+            "gender religion caste", "sexual division of labour", "feminist", "patriarchy",
+            "communalism", "secular state", "caste hierarchy", "urbanisation", "vote bank",
+        )),
+        Chapter(21, "Political Parties", (
+            "political parties", "partisan", "one-party system", "two-party system", "multiparty system",
+            "national party", "state party", "election commission", "defection", "affidavit", "opposition",
+        )),
+        Chapter(22, "Outcomes of Democracy", (
+            "outcomes of democracy", "accountable", "responsive", "legitimate government",
+            "transparency", "economic growth", "inequality", "poverty", "dignity and freedom",
+        )),
+    ],
+)
+
 COURSES: dict[tuple[int, str], Course] = {
     (8, "science"): SCIENCE_8,
     (8, "maths"): MATHS_8,
+    (8, "english"): ENGLISH_8,
+    (8, "social"): SOCIAL_8,
     (9, "science"): SCIENCE_9,
     (9, "maths"): MATHS_9,
+    (9, "english"): ENGLISH_9,
+    (9, "social"): SOCIAL_9,
     (10, "science"): SCIENCE_10,
     (10, "maths"): MATHS_10,
+    (10, "english"): ENGLISH_10,
+    (10, "social"): SOCIAL_10,
 }
 
 
@@ -638,11 +1012,20 @@ SUBJECT_BROAD_TOPICS: dict[str, tuple[str, ...]] = {
 }
 
 SCHOOL_SUBJECTS = {
+    8: ("english", "social"),
     9: ("english", "social"),
     10: ("english", "social"),
     11: ("maths", "science", "physics", "chemistry", "biology", "english"),
     12: ("maths", "science", "physics", "chemistry", "biology", "english"),
 }
+_SUBJECT_ALIASES.update({
+    "english": "english",
+    "eng": "english",
+    "social": "social",
+    "social science": "social",
+    "social studies": "social",
+    "sst": "social",
+})
 for _level, _subjects in SCHOOL_SUBJECTS.items():
     for _code in _subjects:
         SUBJECT_LABELS.setdefault(_code, "Social Science" if _code == "social" else _code.title())
